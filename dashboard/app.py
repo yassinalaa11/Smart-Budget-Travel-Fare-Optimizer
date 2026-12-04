@@ -1,32 +1,71 @@
 import os
-from datetime import date
+from datetime import date, timedelta
+from html import escape
 from urllib.parse import urlencode
 
 import httpx
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+try:
+    from dashboard.demo_data import demo_get
+    from dashboard.scene import CITY_SCENE, apply_theme, set_scene
+except ImportError:
+    from demo_data import demo_get
+    from scene import CITY_SCENE, apply_theme, set_scene
+
 API_URL = os.getenv("SMARTFARE_API_URL", "http://localhost:8000").rstrip("/")
+DEMO_MODE = os.getenv("SMARTFARE_DEMO", "").strip().lower() in {"1", "true", "yes"}
 PUBLIC_API_URL = os.getenv("SMARTFARE_PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
 
+CITY_NAMES = {"DXB": "Dubai", "JED": "Jeddah", "RUH": "Riyadh", "DOH": "Doha", "AMM": "Amman", "IST": "Istanbul"}
+CHANNELS = {"Email": "email", "Telegram": "telegram", "Slack": "slack", "Everywhere": "all"}
+
 st.set_page_config(page_title="SmartFare", page_icon="✈️", layout="wide")
-st.title("SmartFare")
-st.caption("Travel-price intelligence platform: booking advisor, Plotly analytics, affiliate attribution, price-drop alerts, and FastAPI ML inference.")
+apply_theme()
 
 
+# ---------------------------------------------------------------------------------------
+# Data access (unchanged behaviour: real API, or sample data in demo mode)
+# ---------------------------------------------------------------------------------------
 @st.cache_data(ttl=60)
 def get_json(path: str) -> list[dict] | dict:
+    """Fetch a JSON answer from the API (cached for a minute), or sample data in demo mode."""
+    if DEMO_MODE:
+        return demo_get(path)
     response = httpx.get(f"{API_URL}{path}", timeout=15.0)
     response.raise_for_status()
     return response.json()
 
 
 def get_json_live(path: str) -> list[dict] | dict:
+    """Fetch a JSON answer from the API without caching, or sample data in demo mode."""
+    if DEMO_MODE:
+        return demo_get(path)
     response = httpx.get(f"{API_URL}{path}", timeout=15.0)
     response.raise_for_status()
     return response.json()
+
+
+class DemoResponse:
+    """Stand-in for an HTTP response so write actions do nothing in demo mode."""
+
+    def __init__(self, body: dict):
+        self._body = body
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict:
+        return self._body
+
+
+def api_send(method: str, path: str, **kwargs):
+    """Send a write request (POST or DELETE) to the API; in demo mode return an empty success."""
+    if DEMO_MODE:
+        return DemoResponse({"checked": 0, "triggered": 0})
+    return httpx.request(method, f"{API_URL}{path}", **kwargs)
 
 
 def build_tracked_booking_url(
@@ -54,676 +93,464 @@ def build_tracked_booking_url(
     return f"{PUBLIC_API_URL}/api/v1/redirect/book?{urlencode(params)}"
 
 
-def render_booking_curve_figure(
-    curve_resp: dict,
-    *,
-    current_lead_days: int | None = None,
-    current_price_usd: float | None = None,
-) -> go.Figure:
-    points = curve_resp.get("points", [])
-    df = pd.DataFrame(points).sort_values("days_to_departure")
-
-    fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=df["days_to_departure"],
-            y=df["p75_price_usd"],
-            mode="lines",
-            line={"width": 0},
-            name="75th Percentile",
-            showlegend=False,
-            hovertemplate="Lead: %{x}d<br>P75: $%{y:,.0f}<extra></extra>",
-        )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=df["days_to_departure"],
-            y=df["p25_price_usd"],
-            mode="lines",
-            line={"width": 0},
-            fill="tonexty",
-            fillcolor="rgba(59, 130, 246, 0.22)",
-            name="25th–75th Percentile Cone",
-            hovertemplate="Lead: %{x}d<br>P25: $%{y:,.0f}<extra></extra>",
-        )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=df["days_to_departure"],
-            y=df["median_price_usd"],
-            mode="lines+markers",
-            line={"color": "#1d4ed8", "width": 2.5},
-            marker={"size": 5},
-            name="Median Fare (USD)",
-            hovertemplate="Lead: %{x}d<br>Median: $%{y:,.0f}<extra></extra>",
-        )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=df["days_to_departure"],
-            y=df["min_price_usd"],
-            mode="lines",
-            line={"color": "#16a34a", "width": 1.8, "dash": "dot"},
-            name="Observed Floor (USD)",
-            hovertemplate="Lead: %{x}d<br>Min: $%{y:,.0f}<extra></extra>",
-        )
-    )
-
-    if current_lead_days is not None and current_price_usd is not None:
-        fig.add_trace(
-            go.Scatter(
-                x=[current_lead_days],
-                y=[current_price_usd],
-                mode="markers",
-                marker={"color": "#dc2626", "size": 12, "symbol": "diamond", "line": {"color": "#ffffff", "width": 1.5}},
-                name="Selected Trip Quote",
-                hovertemplate="Selected Trip<br>Lead: %{x}d<br>USD %{y:,.2f}<extra></extra>",
-            )
-        )
-
-    fig.update_layout(
-        title=f"Historical Booking Curve — {curve_resp['route_id']}",
-        xaxis_title="Days Before Departure (Countdown →)",
-        yaxis_title="Fare (USD)",
-        xaxis={"autorange": "reversed"},
-        hovermode="x unified",
-        height=420,
-        margin={"l": 20, "r": 20, "t": 48, "b": 20},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
-    )
-    return fig
-
-
-def render_trip_heatmap_figure(heatmap_resp: dict) -> go.Figure:
-    cells = heatmap_resp.get("cells", [])
-    df = pd.DataFrame(cells)
-    pivot = df.pivot(index="stay_nights", columns="departure_date", values="total_trip_usd")
-    pivot = pivot.sort_index()
-    pivot.index = [f"{n} nights" for n in pivot.index]
-
-    flight_piv = df.pivot(index="stay_nights", columns="departure_date", values="flight_price_usd").sort_index()
-    hotel_piv = df.pivot(index="stay_nights", columns="departure_date", values="hotel_total_usd").sort_index()
-
-    custom = []
-    for i in range(len(pivot.index)):
-        row_data = []
-        for j in range(len(pivot.columns)):
-            f_val = flight_piv.iloc[i, j]
-            h_val = hotel_piv.iloc[i, j]
-            h_str = f"${h_val:,.0f}" if pd.notna(h_val) else "N/A"
-            row_data.append(f"Flight: ${f_val:,.0f}<br>Hotel: {h_str}")
-        custom.append(row_data)
-
-    fig = go.Figure(
-        data=go.Heatmap(
-            z=pivot.values,
-            x=[str(c) for c in pivot.columns],
-            y=list(pivot.index),
-            colorscale="YlGnBu_r",
-            text=pivot.values,
-            texttemplate="$%{text:,.0f}",
-            customdata=custom,
-            hovertemplate="Depart: %{x}<br>Stay: %{y}<br>Total: $%{z:,.0f}<br>%{customdata}<extra></extra>",
-            colorbar={"title": "Total USD"},
-        )
-    )
-    fig.update_layout(
-        title=f"Total Trip Cost Heatmap (Flight + Hotel USD) — {heatmap_resp['route_id']}",
-        xaxis_title="Departure Date",
-        yaxis_title="Length of Stay",
-        height=360,
-        margin={"l": 20, "r": 20, "t": 48, "b": 20},
-    )
-    return fig
-
-
-(
-    advisor_tab,
-    alerts_tab,
-    observed_tab,
-    serpapi_tab,
-    hotel_tab,
-    prediction_tab,
-) = st.tabs(
-    [
-        "Booking Advisor",
-        "Price Alerts & Affiliate",
-        "Observed Flights",
-        "SerpApi Flights",
-        "SerpApi Hotels",
-        "ML Registry & Forecasts",
-    ]
-)
-
-
 @st.cache_data(ttl=60)
-def load_serpapi_snapshot() -> pd.DataFrame:
+def load_flight_snapshot() -> pd.DataFrame:
     frame = pd.DataFrame(get_json("/api/v1/serpapi/flights?limit=2000"))
-    for column in ["min_total_price", "median_total_price", "offer_count", "response_count"]:
+    for column in ["min_total_price", "median_total_price", "price_egp", "offer_count", "response_count"]:
         if column in frame:
             frame[column] = pd.to_numeric(frame[column], errors="coerce")
     return frame
 
 
 @st.cache_data(ttl=60)
-def load_serpapi_hotels() -> pd.DataFrame:
+def load_hotel_snapshot() -> pd.DataFrame:
     frame = pd.DataFrame(get_json("/api/v1/serpapi/hotels?limit=2000"))
     for column in [
-        "nightly_price", "total_price_egp", "median_total_price", "observation_count",
-        "hotel_class", "rating", "review_count",
+        "nightly_price", "price_per_night_egp", "total_price_egp", "median_total_price",
+        "observation_count", "hotel_class", "rating", "reviews", "review_count",
     ]:
         if column in frame:
             frame[column] = pd.to_numeric(frame[column], errors="coerce")
     return frame
 
 
-with advisor_tab:
-    st.subheader("Book Now vs. Wait, Booking Curve Cone & Total Trip Cost Heatmap")
-    try:
-        routes = get_json("/api/v1/routes")
-        if not routes:
-            st.info("No warehouse routes available yet. Run ingestion and dbt first.")
-        else:
-            route_by_id = {r["route_id"]: r for r in routes}
-            selected_route = st.selectbox(
-                "Select route",
-                options=list(route_by_id),
-                key="advisor_route",
-                format_func=lambda k: f"{route_by_id[k]['origin_iata']} → {route_by_id[k]['destination_iata']}",
-            )
-            departures = get_json(f"/api/v1/routes/{selected_route}/departures")
-            current_lead: int | None = None
-            current_usd: float | None = None
-            chosen: dict | None = None
-
-            if departures:
-                labels = {
-                    (
-                        f"Depart {d['departure_date']} · "
-                        + (f"return {d['return_date']}" if d["return_date"] else "one-way")
-                    ): d
-                    for d in departures
-                }
-                choice = st.selectbox("Select travel dates", list(labels), key="advisor_dates")
-                chosen = labels[choice]
-                rec_path = f"/api/v1/routes/{selected_route}/recommendation?departure_date={chosen['departure_date']}"
-                if chosen["return_date"]:
-                    rec_path += f"&return_date={chosen['return_date']}"
-                rec = get_json(rec_path)
-                current_lead = int(rec["days_to_departure"])
-
-                if rec["contains_demo_data"]:
-                    st.warning("Demo/mock observations included. Not live booking advice.")
-
-                signal = rec["signal"]
-                if signal == "BOOK_NOW":
-                    st.success(f"**Recommendation: BOOK NOW** ({rec['model_stage']}) — {rec['reason']}")
-                elif signal == "WAIT":
-                    st.info(f"**Recommendation: WAIT** ({rec['model_stage']}) — {rec['reason']}")
-                else:
-                    st.warning(f"**Recommendation: NEUTRAL** ({rec['model_stage']}) — {rec['reason']}")
-
-                c1, c2, c3, c4 = st.columns(4)
-                c1.metric("Current Min Fare", f"{rec['currency_code']} {rec['current_price']}")
-                c2.metric("Route Median", f"{rec['currency_code']} {rec['route_median_price']}")
-                c3.metric("Percentile Rank", f"{int(rec['percentile_rank'] * 100)}th")
-                c4.metric("Confidence", rec["confidence"])
-
-                if rec.get("drop_probability") is not None:
-                    q1, q2, q3 = st.columns(3)
-                    q1.metric("Drop Probability (>=7%)", f"{rec['drop_probability'] * 100:.1f}%")
-                    q2.metric("Expected Floor (P10–P50)", f"USD {rec['expected_min_price_p10']:,.0f} – {rec['expected_min_price_p50']:,.0f}")
-                    q3.metric("Upper Band (P90)", f"USD {rec['expected_min_price_p90']:,.0f}")
-
-                st.markdown("**Tracked Affiliate Booking Deep-Links** (logs `sub_id` click attribution)")
-                b1, b2, b3 = st.columns(3)
-                b1.link_button(
-                    "Book on Aviasales",
-                    build_tracked_booking_url(
-                        route_id=selected_route,
-                        departure_date=chosen["departure_date"],
-                        return_date=chosen["return_date"],
-                        partner="aviasales",
-                        quoted_price=rec["current_price"],
-                        quoted_currency=rec["currency_code"],
-                    ),
-                    use_container_width=True,
-                )
-                b2.link_button(
-                    "Compare on Google Flights",
-                    build_tracked_booking_url(
-                        route_id=selected_route,
-                        departure_date=chosen["departure_date"],
-                        return_date=chosen["return_date"],
-                        partner="google_flights",
-                        quoted_price=rec["current_price"],
-                        quoted_currency=rec["currency_code"],
-                    ),
-                    use_container_width=True,
-                )
-                b3.link_button(
-                    "Search on Skyscanner",
-                    build_tracked_booking_url(
-                        route_id=selected_route,
-                        departure_date=chosen["departure_date"],
-                        return_date=chosen["return_date"],
-                        partner="skyscanner",
-                        quoted_price=rec["current_price"],
-                        quoted_currency=rec["currency_code"],
-                    ),
-                    use_container_width=True,
-                )
-
-            st.divider()
-            windows_resp = get_json(f"/api/v1/routes/{selected_route}/cheapest-windows?limit=20")
-            windows = windows_resp.get("windows", [])
-            if windows and chosen is not None:
-                for w in windows:
-                    if w["departure_date"] == chosen["departure_date"] and w.get("flight_price_usd") is not None:
-                        current_usd = float(w["flight_price_usd"])
-                        break
-
-            col_curve, col_heat = st.columns(2)
-            with col_curve:
-                curve_resp = get_json(f"/api/v1/routes/{selected_route}/booking-curve?source=auto")
-                if curve_resp.get("points"):
-                    st.plotly_chart(
-                        render_booking_curve_figure(
-                            curve_resp,
-                            current_lead_days=current_lead,
-                            current_price_usd=current_usd,
-                        ),
-                        use_container_width=True,
-                    )
-                    if curve_resp.get("is_synthetic"):
-                        st.caption(f"Source: `{curve_resp['source']}` (3-year synthetic reference cone while live daily history accumulates).")
-                    else:
-                        st.caption(f"Source: `{curve_resp['source']}` (live warehouse observations).")
-                else:
-                    st.info("No booking curve observations available for this route yet.")
-
-            with col_heat:
-                heatmap_resp = get_json(f"/api/v1/routes/{selected_route}/trip-heatmap?stay_nights=3,5,7,10")
-                if heatmap_resp.get("cells"):
-                    st.plotly_chart(render_trip_heatmap_figure(heatmap_resp), use_container_width=True)
-                    st.caption("Combines latest USD flight quote with destination median nightly hotel rate across stay lengths.")
-                else:
-                    st.info("No combined Flight + Hotel heatmap cells available for this route.")
-
-            st.divider()
-            st.markdown("**Cheapest Travel Windows (FX-Normalized to USD)**")
-            if windows:
-                wdf = pd.DataFrame(windows)
-                for col in [
-                    "flight_price", "flight_price_usd", "hotel_total_price",
-                    "hotel_total_price_usd", "combined_total_price", "combined_total_price_usd",
-                ]:
-                    if col in wdf:
-                        wdf[col] = pd.to_numeric(wdf[col], errors="coerce")
-                st.dataframe(wdf, use_container_width=True, hide_index=True)
-            else:
-                st.info("No travel windows available for this route.")
-    except (httpx.HTTPError, KeyError, ValueError) as exc:
-        st.error(f"Could not load advisor data from API: {exc}")
+# ---------------------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------------------
+def html(markup: str) -> None:
+    """Render HTML; lines are joined because blank or indented lines would turn it into code."""
+    st.markdown(" ".join(line.strip() for line in markup.splitlines() if line.strip()), unsafe_allow_html=True)
 
 
-with alerts_tab:
-    st.subheader("Price Drop Alerts & Affiliate Revenue Attribution")
-    col_alert, col_aff = st.columns(2)
-
-    with col_alert:
-        st.markdown("### Create Price Drop Alert")
-        try:
-            routes_for_alert = get_json("/api/v1/routes")
-            route_options = [r["route_id"] for r in routes_for_alert] if routes_for_alert else ["CAI-DXB"]
-            with st.form("create_alert_form"):
-                a_route = st.selectbox("Route", route_options, key="alert_route_select")
-                a_dep = st.date_input("Departure date", value=date(2027, 1, 14))
-                a_target = st.number_input("Target fare (USD)", min_value=10.0, max_value=5000.0, value=200.0, step=5.0)
-                a_channel = st.selectbox("Notification channel", ["all", "slack", "telegram", "email"])
-                a_contact = st.text_input("Optional contact / label", placeholder="name@example.com or Telegram handle")
-                submitted = st.form_submit_button("Create Alert", use_container_width=True)
-                if submitted:
-                    resp = httpx.post(
-                        f"{API_URL}/api/v1/alerts",
-                        json={
-                            "route_id": a_route,
-                            "departure_date": a_dep.isoformat(),
-                            "target_price_usd": a_target,
-                            "channel": a_channel,
-                            "contact": a_contact or None,
-                        },
-                        timeout=15.0,
-                    )
-                    resp.raise_for_status()
-                    st.success(f"Alert created for {a_route} on {a_dep} at <= USD {a_target:.2f}.")
-
-            if st.button("Run Price Alert Check Now", use_container_width=True):
-                check_resp = httpx.post(f"{API_URL}/api/v1/alerts/check", timeout=20.0)
-                check_resp.raise_for_status()
-                res = check_resp.json()
-                st.info(f"Evaluated {res['checked']} active alert(s); triggered {res['triggered']}.")
-
-            active_alerts = get_json_live("/api/v1/alerts?active_only=true")
-            if active_alerts:
-                st.dataframe(pd.DataFrame(active_alerts), use_container_width=True, hide_index=True)
-                del_options = {
-                    f"{a['route_id']} · {a['departure_date']} · <= USD {a['target_price_usd']}": a["alert_id"]
-                    for a in active_alerts
-                }
-                chosen_del = st.selectbox("Select alert to deactivate", list(del_options), key="deactivate_alert_sel")
-                if st.button("Deactivate Selected Alert"):
-                    del_resp = httpx.delete(f"{API_URL}/api/v1/alerts/{del_options[chosen_del]}", timeout=15.0)
-                    del_resp.raise_for_status()
-                    st.success("Alert deactivated.")
-                    st.rerun()
-            else:
-                st.info("No active price alerts configured yet.")
-        except (httpx.HTTPError, KeyError, ValueError) as exc:
-            st.error(f"Alert API error: {exc}")
-
-    with col_aff:
-        st.markdown("### Affiliate Click & Commission Attribution")
-        try:
-            stats = get_json_live("/api/v1/affiliate/stats?limit=25")
-            k1, k2, k3 = st.columns(3)
-            k1.metric("Tracked Clicks", stats["total_clicks"])
-            k2.metric("Conversions", stats["confirmed_conversions"], f"{stats['conversion_rate_pct']:.1f}%")
-            k3.metric("RPM (USD / 1k clicks)", f"${stats['rpm_usd']:,.2f}", f"Comm: ${stats['total_commission_usd']:,.2f}")
-
-            recent_clicks = stats.get("recent_clicks", [])
-            if recent_clicks:
-                st.dataframe(pd.DataFrame(recent_clicks), use_container_width=True, hide_index=True)
-                unconverted = [c["sub_id"] for c in recent_clicks if c["conversion_status"] != "confirmed"]
-                if unconverted:
-                    with st.expander("Simulate Affiliate Conversion Webhook"):
-                        with st.form("conv_webhook_form"):
-                            c_sub = st.selectbox("Click sub_id", unconverted)
-                            c_val = st.number_input("Booking Value (USD)", min_value=20.0, max_value=10000.0, value=240.0, step=10.0)
-                            c_comm = st.number_input("Commission (USD)", min_value=0.0, max_value=1000.0, value=7.20, step=0.5)
-                            if st.form_submit_button("Record Confirmed Conversion"):
-                                w_resp = httpx.post(
-                                    f"{API_URL}/api/v1/affiliate/conversions",
-                                    json={
-                                        "sub_id": c_sub,
-                                        "booking_value_usd": c_val,
-                                        "commission_usd": c_comm,
-                                        "status": "confirmed",
-                                    },
-                                    timeout=15.0,
-                                )
-                                w_resp.raise_for_status()
-                                st.success(f"Attributed USD {c_comm:.2f} commission to {c_sub}.")
-                                st.rerun()
-            else:
-                st.info("Click any affiliate booking link in the Booking Advisor tab to generate tracked click events.")
-        except (httpx.HTTPError, KeyError, ValueError) as exc:
-            st.error(f"Affiliate stats API error: {exc}")
+def money(currency: str, value: float) -> str:
+    return f"{currency} {value:,.0f}"
 
 
-with observed_tab:
-    st.subheader("Collected flight-price history")
-    st.caption("Observed provider sample stored in the Gold warehouse.")
-    try:
-        routes = get_json("/api/v1/routes")
-        if not routes:
-            st.info("No price observations are available yet.")
-        else:
-            route_by_id = {route["route_id"]: route for route in routes}
-            selected_route = st.selectbox(
-                "Route", options=list(route_by_id), key="observed_route",
-                format_func=lambda key: f"{route_by_id[key]['origin_iata']} → {route_by_id[key]['destination_iata']}",
-            )
-            departures = get_json(f"/api/v1/routes/{selected_route}/departures")
-            if not departures:
-                st.info("No travel dates are available for this route yet.")
-            else:
-                labels = {
-                    (
-                        f"Depart {item['departure_date']} · "
-                        + (f"return {item['return_date']}" if item["return_date"] else "one-way")
-                    ): item
-                    for item in departures
-                }
-                choice = st.selectbox("Travel dates", list(labels), key="observed_dates")
-                dates = labels[choice]
-                history_path = (
-                    f"/api/v1/routes/{selected_route}/price-history"
-                    f"?departure_date={dates['departure_date']}"
-                )
-                if dates["return_date"]:
-                    history_path += f"&return_date={dates['return_date']}"
-                history = get_json(history_path)
-                points = history["points"]
-                providers = sorted({point["provider"] for point in points})
-                if providers:
-                    provider = st.selectbox("Data provider", providers, key="observed_provider")
-                    points = [point for point in points if point["provider"] == provider]
-                currencies = sorted({point["currency_code"] for point in points})
-                if currencies:
-                    currency = st.selectbox("Currency", currencies, key="observed_currency")
-                    points = [point for point in points if point["currency_code"] == currency]
-                cabins = sorted({point["cabin_class"] for point in points if point.get("cabin_class")})
-                if cabins:
-                    cabin = st.selectbox("Cabin class", cabins, key="observed_cabin")
-                    points = [point for point in points if point.get("cabin_class") == cabin]
-                if any(point["contains_demo_data"] for point in points):
-                    st.warning("This route includes mock/demo observations.")
-                elif os.getenv("SMARTFARE_PROVIDER", "mock").strip().lower() == "travelpayouts":
-                    st.info("Travelpayouts cached calendar observations; these are not guaranteed live booking quotes.")
-                if points:
-                    latest = points[-1]
-                    a, b, c = st.columns(3)
-                    a.metric("Latest observed minimum", f"{latest['currency_code']} {latest['min_total_price']}")
-                    b.metric("Latest observed median", f"{latest['currency_code']} {latest['median_total_price']}")
-                    c.metric("Observation days", len({p["observed_date"] for p in points}))
-                    chart = pd.DataFrame(points)
-                    chart["observed_date"] = pd.to_datetime(chart["observed_date"])
-                    for column in ["min_total_price", "median_total_price"]:
-                        chart[column] = pd.to_numeric(chart[column], errors="coerce")
-                    if chart["observed_date"].nunique() > 1:
-                        fig = px.line(
-                            chart,
-                            x="observed_date",
-                            y=["min_total_price", "median_total_price"],
-                            markers=True,
-                            title=f"Observed Fare Trend — {selected_route}",
-                        )
-                        st.plotly_chart(fig, use_container_width=True)
-                    else:
-                        fig = px.bar(
-                            pd.DataFrame({
-                                "Metric": ["Minimum", "Median"],
-                                "Price": [float(latest["min_total_price"]), float(latest["median_total_price"])],
-                            }),
-                            x="Metric",
-                            y="Price",
-                            title=f"Single-Day Snapshot ({latest['currency_code']})",
-                        )
-                        st.plotly_chart(fig, use_container_width=True)
-                        st.info("Only one observation day is available for this departure date.")
-                    st.dataframe(pd.DataFrame(points), use_container_width=True, hide_index=True)
-    except (httpx.HTTPError, KeyError, ValueError) as exc:
-        st.error(f"Could not load the observed sample from the API: {exc}")
+def nice_date(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d:%a} {d.day} {d:%b}"
 
 
-with serpapi_tab:
-    st.subheader("Flight offers collected through SerpApi")
-    st.caption("A single API snapshot served from Gold marts.")
-    st.markdown("Source: [SerpApi Google Flights API](https://serpapi.com/google-flights-api)")
-    try:
-        offers = load_serpapi_snapshot()
-        if offers.empty:
-            st.info("The SerpApi flight mart has no rows.")
-        else:
-            collected = offers["observed_date"].dropna()
-            if not collected.empty:
-                st.info(f"Snapshot observation date: {collected.min()}")
-            routes = sorted(offers["route_id"].unique())
-            route = st.selectbox("Route", routes, key="serpapi_route")
-            route_offers = offers[offers.route_id == route].copy()
-            priced = route_offers.dropna(subset=["min_total_price"])
-            a, b, c = st.columns(3)
-            a.metric("Offers", int(route_offers.offer_count.sum()))
-            if not priced.empty:
-                b.metric("Lowest listed price", f"{priced.currency_code.iloc[0]} {priced.min_total_price.min():,.0f}")
-                c.metric("Median of group medians", f"{priced.currency_code.iloc[0]} {priced.median_total_price.median():,.0f}")
-                priced["departure_date"] = pd.to_datetime(priced["departure_date"])
-                fig = px.line(
-                    priced.sort_values("departure_date"),
-                    x="departure_date",
-                    y=["min_total_price", "median_total_price"],
-                    markers=True,
-                    title=f"SerpApi Snapshot by Departure Date — {route}",
-                )
-                st.plotly_chart(fig, use_container_width=True)
-            display_columns = [
-                "departure_date", "return_date", "min_total_price", "median_total_price",
-                "currency_code", "offer_count", "response_count",
-            ]
-            st.dataframe(
-                route_offers[display_columns].sort_values("departure_date"),
-                use_container_width=True, hide_index=True,
-            )
-    except (httpx.HTTPError, KeyError, ValueError) as exc:
-        st.error(f"Could not load SerpApi flight marts from the API: {exc}")
+def trip_label(item: dict) -> str:
+    start = nice_date(item["departure_date"])
+    if item.get("return_date"):
+        return f"{start}  →  back {nice_date(item['return_date'])}"
+    return f"{start}  ·  one way"
 
 
-with hotel_tab:
-    st.subheader("Hotel offers collected through SerpApi")
-    st.caption("A single API snapshot for a fixed stay window served from Gold marts.")
-    st.markdown("Source: [SerpApi Google Hotels API](https://serpapi.com/google-hotels-api)")
-    try:
-        hotels = load_serpapi_hotels()
-        if hotels.empty:
-            st.info("The SerpApi hotel mart has no rows.")
-        else:
-            collected = hotels["observed_date"].dropna()
-            if not collected.empty:
-                st.info(f"Snapshot observation date: {collected.min()}")
-            destinations = sorted(hotels["city_iata"].dropna().unique())
-            destination = st.selectbox("Destination", destinations, key="serpapi_hotel_destination")
-            selection = hotels[hotels["city_iata"] == destination].copy()
-            priced = selection.dropna(subset=["nightly_price"])
-            a, b, c = st.columns(3)
-            a.metric("Hotel offers", int(selection.observation_count.sum()))
-            if not priced.empty:
-                b.metric("Lowest nightly price", f"{priced.currency_code.iloc[0]} {priced.nightly_price.min():,.0f}")
-                c.metric("Lowest stay total", f"{priced.currency_code.iloc[0]} {priced.total_price_egp.min():,.0f}")
-                top15 = priced.nsmallest(15, "nightly_price").sort_values("nightly_price")
-                fig = px.bar(
-                    top15,
-                    x="nightly_price",
-                    y="hotel_name",
-                    orientation="h",
-                    title=f"Lowest 15 Nightly Hotel Rates — {destination}",
-                )
-                fig.update_layout(height=420, yaxis_title="", xaxis_title=f"Nightly Price ({priced.currency_code.iloc[0]})")
-                st.plotly_chart(fig, use_container_width=True)
-            columns = [
-                "hotel_name", "room_type", "hotel_class", "rating", "review_count",
-                "checkin_date", "checkout_date", "nightly_price", "total_price_egp",
-                "currency_code", "free_cancellation", "amenities",
-            ]
-            st.dataframe(
-                selection[columns].sort_values("nightly_price", na_position="last"),
-                use_container_width=True, hide_index=True,
-            )
-    except (httpx.HTTPError, KeyError, ValueError) as exc:
-        st.error(f"Could not load SerpApi hotel marts from the API: {exc}")
+def tile(label: str, value: str, note: str = "") -> str:
+    extra = f"<span>{escape(note)}</span>" if note else ""
+    return f"<div class='sf-stat'><small>{escape(label)}</small><b>{escape(value)}</b>{extra}</div>"
 
 
-with prediction_tab:
-    st.subheader("FastAPI ML Inference & Walk-Forward Model Registry")
-    try:
-        status = get_json("/api/v1/models/status")
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Model Version", status.get("model_version") or "Not trained")
-        m2.metric("Live Warehouse Gate", status.get("live_model_status", "not_trained"))
-        m3.metric("Live Promoted Routes", len(status.get("live_promoted_routes") or []))
-        m4.metric("Synthetic Gate Status", status.get("synthetic_decision_status", "not_trained"))
+def tiles(*items: str) -> None:
+    html(f"<div class='sf-stats'>{''.join(items)}</div>")
 
-        synth_dec = (status.get("scorecard") or {}).get("synthetic_decision_prototype") or {}
-        g_metrics = synth_dec.get("global_metrics") or {}
-        if g_metrics:
-            st.markdown("**Walk-Forward Backtest Scorecard (Classifier + Quantile Regressors)**")
-            b1, b2, b3, b4 = st.columns(4)
-            b1.metric("Model Brier Score", g_metrics.get("model_brier"), delta=f"Base: {g_metrics.get('baseline_brier')}")
-            b2.metric("ROC-AUC", g_metrics.get("roc_auc") or "N/A")
-            b3.metric("P50 Quantile MAE", g_metrics.get("quantile_p50_mae"), delta=f"Base: {g_metrics.get('baseline_mae')}")
-            b4.metric("Simulated Regret", g_metrics.get("model_traveler_regret"), delta=f"Base: {g_metrics.get('baseline_traveler_regret')}")
 
-        if not status.get("artifacts_loaded"):
-            st.warning("No serialized model artifacts loaded yet. Run: `docker compose exec ingestion-runner python -m ml.train` then reload.")
-    except (httpx.HTTPError, KeyError, ValueError) as exc:
-        st.error(f"Could not load model registry status from API: {exc}")
+def heading(text: str, sub: str = "") -> None:
+    html(f"<div class='sf-h'>{escape(text)}</div>" + (f"<div class='sf-sub'>{escape(sub)}</div>" if sub else ""))
 
-    st.divider()
-    st.warning(
-        "Lead-time curve demos below are served via FastAPI from serialized models trained on synthetic datasets. "
-        "They are not booking advice or validated live forecasts."
+
+def load_error(exc: Exception) -> None:
+    st.error("We couldn't load this just now. Please try again in a moment.")
+    st.caption(f"Details: {exc}")
+
+
+def style_figure(fig: go.Figure, height: int = 380) -> go.Figure:
+    fig.update_layout(
+        height=height,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"family": "DM Sans, sans-serif", "color": "#eef2ff", "size": 13},
+        margin={"l": 16, "r": 16, "t": 28, "b": 16},
+        hoverlabel={"bgcolor": "#101a3d", "font": {"color": "#fff"}},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "left", "x": 0, "bgcolor": "rgba(0,0,0,0)"},
     )
-    mode = st.radio("Inference dataset", ["Flights", "Hotels"], horizontal=True)
+    fig.update_xaxes(gridcolor="rgba(255,255,255,.08)", zerolinecolor="rgba(255,255,255,.12)", automargin=True, tickfont={"color": "#dfe6ff"})
+    fig.update_yaxes(gridcolor="rgba(255,255,255,.08)", zerolinecolor="rgba(255,255,255,.12)", automargin=True, tickfont={"color": "#dfe6ff"})
+    return fig
+
+
+def fare_curve_figure(curve: dict, today_lead: int | None, today_usd: float | None) -> go.Figure:
+    df = pd.DataFrame(curve["points"]).sort_values("days_to_departure")
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=df["days_to_departure"], y=df["p75_price_usd"], mode="lines", line={"width": 0},
+                             showlegend=False, hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=df["days_to_departure"], y=df["p25_price_usd"], mode="lines", line={"width": 0},
+                             fill="tonexty", fillcolor="rgba(143,208,255,.20)", name="Usual range",
+                             hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=df["days_to_departure"], y=df["median_price_usd"], mode="lines",
+                             line={"color": "#ffc27a", "width": 3, "shape": "spline"}, name="Typical fare",
+                             hovertemplate="%{x} days before<br>Typical: $%{y:,.0f}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=df["days_to_departure"], y=df["min_price_usd"], mode="lines",
+                             line={"color": "#6ee7c8", "width": 2, "dash": "dot", "shape": "spline"}, name="Lowest seen",
+                             hovertemplate="%{x} days before<br>Lowest: $%{y:,.0f}<extra></extra>"))
+    if today_lead is not None and today_usd is not None:
+        fig.add_trace(go.Scatter(x=[today_lead], y=[today_usd], mode="markers", name="Your dates",
+                                 marker={"color": "#ffffff", "size": 13, "line": {"color": "#ff8a5b", "width": 3}},
+                                 hovertemplate="Your dates<br>$%{y:,.0f}<extra></extra>"))
+    fig.update_layout(hovermode="x unified")
+    fig.update_xaxes(autorange="reversed", title="Days before departure")
+    fig.update_yaxes(title="Fare (USD)", tickprefix="$")
+    return style_figure(fig, 400)
+
+
+def trip_cost_figure(heatmap: dict) -> go.Figure:
+    df = pd.DataFrame(heatmap["cells"])
+    total = df.pivot(index="stay_nights", columns="departure_date", values="total_trip_usd").sort_index()
+    flight = df.pivot(index="stay_nights", columns="departure_date", values="flight_price_usd").sort_index()
+    hotel = df.pivot(index="stay_nights", columns="departure_date", values="hotel_total_usd").sort_index()
+    detail = [
+        [
+            f"Flight ${flight.iloc[i, j]:,.0f}<br>Hotel "
+            + (f"${hotel.iloc[i, j]:,.0f}" if pd.notna(hotel.iloc[i, j]) else "n/a")
+            for j in range(total.shape[1])
+        ]
+        for i in range(total.shape[0])
+    ]
+    fig = go.Figure(go.Heatmap(
+        z=total.values, x=[nice_date(c) for c in total.columns], y=[f"{n} nights" for n in total.index],
+        colorscale=[[0, "#6ee7c8"], [0.5, "#8fd0ff"], [1, "#ffc27a"]], xgap=4, ygap=4,
+        text=total.values, texttemplate="$%{text:,.0f}", textfont={"color": "#0b1530", "size": 13},
+        customdata=detail, showscale=False,
+        hovertemplate="Leave %{x}<br>%{y}<br>Trip total $%{z:,.0f}<br>%{customdata}<extra></extra>",
+    ))
+    fig.update_xaxes(side="top", showgrid=False)
+    fig.update_yaxes(showgrid=False, autorange="reversed")
+    return style_figure(fig, 330)
+
+
+# ---------------------------------------------------------------------------------------
+# Header, destination picker and scene
+# ---------------------------------------------------------------------------------------
+try:
+    routes = get_json("/api/v1/routes")
+except (httpx.HTTPError, KeyError, ValueError) as exc:
+    set_scene("cairo")
+    load_error(exc)
+    st.stop()
+
+if not routes:
+    set_scene("cairo")
+    st.info("No destinations are available yet. Please check back soon.")
+    st.stop()
+
+route_for = {r["destination_iata"]: r["route_id"] for r in routes}
+codes = list(route_for)
+
+hero = st.container()
+picked = st.pills(
+    "Where do you want to go?", codes, selection_mode="single", default=codes[0], key="destination",
+    format_func=lambda c: CITY_NAMES.get(c, c), label_visibility="collapsed",
+)
+code = picked or st.session_state.get("_last_destination", codes[0])  # pills can be un-clicked; keep the last pick
+st.session_state["_last_destination"] = code
+city = CITY_NAMES.get(code, code)
+route_id = route_for[code]
+
+set_scene(CITY_SCENE.get(code, "cairo"))
+
+plane_icon = (
+    "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' "
+    "stroke-linejoin='round'><path d='M2.5 19.5 21 11 3 4l3.2 6.2L14 12l-7.8 1.8z'/></svg>"
+)
+demo_note = "<span class='sf-note'>Preview mode · prices on this page are sample data, not real fares</span>" if DEMO_MODE else ""
+with hero:
+    html(
+        f"""
+        <div class='sf-hero'>
+        <div class='sf-brand'>{plane_icon}SmartFare</div>
+        <h1>Cairo to {escape(city)}</h1>
+        <p>See what a trip to {escape(city)} costs, which dates are cheapest, and the best moment to book.</p>
+        {demo_note}
+        </div>
+        """
+    )
+
+(plan_tab, flights_tab, hotels_tab, history_tab, alerts_tab) = st.tabs(
+    ["Plan your trip", "Flight deals", "Hotel deals", "Price history", "Price alerts"]
+)
+
+# ---------------------------------------------------------------------------------------
+# Plan your trip
+# ---------------------------------------------------------------------------------------
+with plan_tab:
     try:
-        if mode == "Flights":
-            opts = get_json("/api/v1/predict/flight/options")
-            route = st.selectbox("Route", opts["routes"], key="demo_flight_route")
-            depart_month = st.selectbox("Departure month", list(range(1, 13)), index=0)
-            weekday = st.selectbox("Departure weekday (Monday = 0)", list(range(7)), index=4)
-            pred = get_json(
-                f"/api/v1/predict/flight?route_id={route}&departure_month={depart_month}&departure_weekday={weekday}"
-            )
-            curve = pd.DataFrame(pred["curve"])
-            currency = pred["currency"]
-            metrics = pred["metrics"]
-            x, y, z = st.columns(3)
-            x.metric("Lowest model estimate", f"{currency} {pred['lowest_predicted_price']:,.0f}", f"about {pred['best_days_to_departure']} days before")
-            y.metric("Holdout MAE", f"{currency} {metrics['mae']:,.1f}")
-            z.metric("Baseline MAE", f"{currency} {metrics['baseline_mae']:,.1f}")
-            st.caption(f"Chronological holdout: {metrics['train_rows']:,} train rows, {metrics['test_rows']:,} test rows.")
-            fig = px.line(
-                curve,
-                x="days_to_departure",
-                y="predicted_price",
-                markers=True,
-                title=f"Predicted Flight Lead-Time Curve — {route} ({currency})",
-            )
-            fig.update_xaxes(autorange="reversed", title="Days Before Departure")
-            fig.update_yaxes(title=f"Predicted Price ({currency})")
-            st.plotly_chart(fig, use_container_width=True)
-            st.dataframe(curve, use_container_width=True, hide_index=True)
+        departures = get_json(f"/api/v1/routes/{route_id}/departures")
+        if not departures:
+            st.info(f"We don't have travel dates for {city} yet.")
         else:
-            hotels_list = get_json("/api/v1/predict/hotel/options")
-            hotel_map = {h["hotel_id"]: h for h in hotels_list}
-            hotel_id = st.selectbox(
-                "Hotel",
-                list(hotel_map.keys()),
-                format_func=lambda k: f"{hotel_map[k]['name']} · {hotel_map[k]['city']}",
+            labels = {trip_label(d): d for d in departures}
+            choice = st.selectbox("When do you want to travel?", list(labels), key=f"dates_{route_id}")
+            chosen = labels[choice]
+            rec_path = f"/api/v1/routes/{route_id}/recommendation?departure_date={chosen['departure_date']}"
+            if chosen.get("return_date"):
+                rec_path += f"&return_date={chosen['return_date']}"
+            rec = get_json(rec_path)
+            cur = rec["currency_code"]
+
+            verdicts = {
+                "BOOK_NOW": ("Book now", "#6ee7c8"),
+                "WAIT": ("Wait a little", "#ffb86b"),
+            }
+            title, colour = verdicts.get(rec["signal"], ("Fair price", "#8fd0ff"))
+            html(
+                f"""
+                <div class='sf-verdict' style='--c:{colour}'><div class='dot'></div>
+                <div><h3>{title}</h3><p>{escape(rec['reason'])}</p></div></div>
+                """
             )
-            arrival = st.date_input("Check-in date", value=date(2027, 1, 15), min_value=date.today())
-            nights = st.number_input("Nights", min_value=1, max_value=30, value=3)
-            adults = st.number_input("Adults", min_value=1, max_value=8, value=2)
-            pred = get_json(
-                f"/api/v1/predict/hotel?hotel_id={hotel_id}&checkin_month={arrival.month}"
-                f"&checkin_weekday={arrival.weekday()}&nights={int(nights)}&adults={int(adults)}"
-            )
-            curve = pd.DataFrame(pred["curve"])
-            metrics = pred["metrics"]
-            x, y, z = st.columns(3)
-            x.metric("Lowest estimated nightly", f"USD {pred['lowest_predicted_nightly']:,.0f}", f"about {pred['best_days_to_checkin']} days before")
-            y.metric("Estimated stay total", f"USD {pred['lowest_predicted_stay_total']:,.0f}")
-            z.metric("Holdout MAE / night", f"USD {metrics['mae']:,.1f}")
-            st.caption(f"Chronological holdout: {metrics['train_rows']:,} train rows, {metrics['test_rows']:,} test rows. Baseline MAE: USD {metrics['baseline_mae']:,.1f}/night.")
-            fig = px.line(
-                curve,
-                x="days_to_checkin",
-                y="predicted_nightly",
-                markers=True,
-                title=f"Predicted Hotel Nightly Curve — {pred['hotel_name']} (USD)",
-            )
-            fig.update_xaxes(autorange="reversed", title="Days Before Check-in")
-            fig.update_yaxes(title="Predicted Nightly Rate (USD)")
-            st.plotly_chart(fig, use_container_width=True)
-            st.dataframe(curve, use_container_width=True, hide_index=True)
+
+            usual = float(rec["route_median_price"])
+            now_price = float(rec["current_price"])
+            diff = (now_price / usual - 1) * 100 if usual else 0
+            vs_usual = "About the usual price" if abs(diff) < 3 else f"{abs(diff):.0f}% {'below' if diff < 0 else 'above'} usual"
+            items = [tile("Cheapest fare today", money(cur, now_price)),
+                     tile("Usual fare", money(cur, usual), vs_usual)]
+            if rec.get("drop_probability") is not None:
+                items.append(tile("Chance the fare drops", f"{rec['drop_probability'] * 100:.0f}%", "an estimate, not a promise"))
+                items.append(tile("Possible low", f"${rec['expected_min_price_p10']:,.0f}–{rec['expected_min_price_p50']:,.0f}", "USD, an estimate"))
+            tiles(*items)
+
+            heading("Where to book", "You'll finish the booking on the partner's site.")
+            b1, b2, b3 = st.columns(3)
+            for column, label, partner in (
+                (b1, "Aviasales", "aviasales"), (b2, "Google Flights", "google_flights"), (b3, "Skyscanner", "skyscanner"),
+            ):
+                column.link_button(
+                    f"Open {label}",
+                    build_tracked_booking_url(
+                        route_id=route_id, departure_date=chosen["departure_date"], return_date=chosen.get("return_date"),
+                        partner=partner, quoted_price=rec["current_price"], quoted_currency=cur,
+                    ),
+                    width="stretch",
+                )
+
+            windows = get_json(f"/api/v1/routes/{route_id}/cheapest-windows?limit=20").get("windows", [])
+            if windows:
+                heading("Cheapest dates to go", "Flight plus hotel, lowest total first.")
+                for i, w in enumerate(windows[:5]):
+                    hotel = w.get("hotel_total_price")
+                    sub = f"Flight {money(cur, w['flight_price'])}" + (f"  ·  Hotel {money(cur, hotel)}" if hotel else "")
+                    tag = "<span class='sf-tag'>Cheapest</span>" if i == 0 else ""
+                    html(
+                        f"""
+                        <div class='sf-row{' best' if i == 0 else ''}'><div class='t'>Leave {nice_date(w['departure_date'])}{tag}</div>
+                        <div class='s'>{escape(sub)}</div><div class='p'>{escape(money(cur, w['combined_total_price']))}</div></div>
+                        """
+                    )
+
+            curve = get_json(f"/api/v1/routes/{route_id}/booking-curve?source=auto")
+            if curve.get("points"):
+                today_usd = next(
+                    (float(w["flight_price_usd"]) for w in windows
+                     if w["departure_date"] == chosen["departure_date"] and w.get("flight_price_usd") is not None),
+                    None,
+                )
+                best = min(curve["points"], key=lambda p: p["median_price_usd"])
+                note = "Based on sample prices while we collect real daily fares." if curve.get("is_synthetic") else "Based on fares we have tracked."
+                heading("When fares are lowest", f"On this route, fares have usually been lowest around {best['days_to_departure']} days before departure. {note}")
+                with st.container(border=True):
+                    st.plotly_chart(
+                        fare_curve_figure(curve, int(rec["days_to_departure"]), today_usd), width="stretch", theme=None,
+                        config={"displayModeBar": False},
+                    )
+
+            grid = get_json(f"/api/v1/routes/{route_id}/trip-heatmap?stay_nights=3,5,7,10")
+            if grid.get("cells"):
+                heading("What a whole trip costs", "Flight plus hotel in USD, by leaving date and number of nights.")
+                with st.container(border=True):
+                    st.plotly_chart(trip_cost_figure(grid), width="stretch", theme=None, config={"displayModeBar": False})
     except (httpx.HTTPError, KeyError, ValueError) as exc:
-        st.error(f"Could not query FastAPI prediction endpoint: {exc}")
+        load_error(exc)
+
+# ---------------------------------------------------------------------------------------
+# Flight deals
+# ---------------------------------------------------------------------------------------
+with flights_tab:
+    try:
+        offers = load_flight_snapshot()
+        mine = offers[offers["route_id"] == route_id] if not offers.empty else offers
+        priced = mine.dropna(subset=["price_egp"]) if not mine.empty else mine
+        if priced.empty:
+            st.info(f"No flight prices for {city} yet.")
+        else:
+            by_day = priced.groupby("departure_date", as_index=False).agg(price=("price_egp", "min"), offers=("offer_count", "sum"))
+            by_day = by_day.sort_values("price").reset_index(drop=True)
+            tiles(
+                tile("Lowest fare", money("EGP", by_day["price"].min()), nice_date(by_day.loc[0, "departure_date"])),
+                tile("Typical fare", money("EGP", priced["price_egp"].median())),
+                tile("Dates compared", str(len(by_day))),
+            )
+            heading("Cheapest days to fly")
+            for i, row in by_day.head(8).iterrows():
+                tag = "<span class='sf-tag g'>Lowest</span>" if i == 0 else ""
+                html(
+                    f"""
+                    <div class='sf-row{' best' if i == 0 else ''}'><div class='t'>{nice_date(row['departure_date'])}{tag}</div>
+                    <div class='s'>{int(row['offers'])} offers found</div><div class='p'>{money('EGP', row['price'])}</div></div>
+                    """
+                )
+            heading("Fares by day", "Lowest fare found for each travel date.")
+            ordered = by_day.sort_values("departure_date")
+            fig = go.Figure(go.Bar(
+                x=[nice_date(d) for d in ordered["departure_date"]], y=ordered["price"],
+                marker={"color": ["#ffc27a" if p == ordered["price"].min() else "rgba(143,208,255,.65)" for p in ordered["price"]],
+                        "cornerradius": 6},
+                hovertemplate="%{x}<br>EGP %{y:,.0f}<extra></extra>",
+            ))
+            fig.update_yaxes(title="Fare (EGP)", rangemode="tozero")
+            with st.container(border=True):
+                st.plotly_chart(style_figure(fig, 340), width="stretch", theme=None, config={"displayModeBar": False})
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        load_error(exc)
+
+# ---------------------------------------------------------------------------------------
+# Hotel deals
+# ---------------------------------------------------------------------------------------
+with hotels_tab:
+    try:
+        hotels = load_hotel_snapshot()
+        stays = hotels[hotels["city_iata"] == code].dropna(subset=["price_per_night_egp"]) if not hotels.empty else hotels
+        if stays.empty:
+            st.info(f"No hotel prices for {city} yet.")
+        else:
+            lo, hi = int(stays["price_per_night_egp"].min()), int(stays["price_per_night_egp"].max())
+            c1, c2, c3 = st.columns([2, 2, 1.4])
+            order = c1.selectbox("Sort by", ["Lowest price", "Best rated"], key=f"sort_{code}")
+            budget = c2.slider("Budget per night (EGP)", lo, hi, hi, step=50, key=f"budget_{code}") if hi > lo else hi
+            free_only = c3.checkbox("Free cancellation", key=f"free_{code}")
+            shown = stays[stays["price_per_night_egp"] <= budget]
+            if free_only and "free_cancellation" in shown:
+                shown = shown[shown["free_cancellation"].fillna(False).astype(bool)]
+            shown = shown.sort_values("rating", ascending=False) if order == "Best rated" else shown.sort_values("price_per_night_egp")
+
+            if shown.empty:
+                st.info("Nothing matches those filters. Try raising your budget.")
+            else:
+                first = shown.iloc[0]
+                stay = f"{nice_date(first['check_in'])} to {nice_date(first['check_out'])}" if pd.notna(first.get("check_in")) else ""
+                tiles(
+                    tile("Lowest per night", money("EGP", stays["price_per_night_egp"].min())),
+                    tile("Typical per night", money("EGP", stays["price_per_night_egp"].median())),
+                    tile("Stays shown", str(len(shown)), stay),
+                )
+                for i, h in enumerate(shown.head(12).to_dict("records")):
+                    bits = []
+                    if pd.notna(h.get("rating")):
+                        reviews = h.get("reviews") if pd.notna(h.get("reviews")) else h.get("review_count")
+                        bits.append(f"★ {h['rating']:.1f}" + (f" ({int(reviews):,} reviews)" if pd.notna(reviews) else ""))
+                    if isinstance(h.get("type"), str):
+                        bits.append(h["type"].capitalize())
+                    if pd.notna(h.get("hotel_class")):
+                        bits.append(f"{int(h['hotel_class'])}-star")
+                    if h.get("free_cancellation") is True:
+                        bits.append("Free cancellation")
+                    total = f"  ·  {money('EGP', h['total_price_egp'])} total" if pd.notna(h.get("total_price_egp")) else ""
+                    amen = h.get("amenities") if isinstance(h.get("amenities"), str) else ""
+                    html(
+                        f"""
+                        <div class='sf-row'><div class='t'>{escape(str(h['name']))}</div>
+                        <div class='s'>{escape('  ·  '.join(bits))}{('<br>' + escape(amen)) if amen else ''}</div>
+                        <div class='p'>{money('EGP', h['price_per_night_egp'])}<div class='s' style='text-align:right'>per night{escape(total)}</div></div></div>
+                        """
+                    )
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        load_error(exc)
+
+# ---------------------------------------------------------------------------------------
+# Price history
+# ---------------------------------------------------------------------------------------
+with history_tab:
+    try:
+        departures = get_json(f"/api/v1/routes/{route_id}/departures")
+        if not departures:
+            st.info(f"We don't have price history for {city} yet.")
+        else:
+            labels = {trip_label(d): d for d in departures}
+            choice = st.selectbox("Travel dates", list(labels), key=f"hist_dates_{route_id}")
+            dates = labels[choice]
+            path = f"/api/v1/routes/{route_id}/price-history?departure_date={dates['departure_date']}"
+            if dates.get("return_date"):
+                path += f"&return_date={dates['return_date']}"
+            points = get_json(path)["points"]
+            if points:
+                providers = sorted({p["provider"] for p in points})
+                points = [p for p in points if p["provider"] == providers[0]]
+                currencies = sorted({p["currency_code"] for p in points})
+                cabins = sorted({p["cabin_class"] for p in points if p.get("cabin_class")})
+                f1, f2 = st.columns(2)
+                currency = f1.selectbox("Currency", currencies, key=f"hist_cur_{route_id}") if len(currencies) > 1 else currencies[0]
+                points = [p for p in points if p["currency_code"] == currency]
+                if cabins:
+                    cabin = f2.selectbox("Cabin", [c.replace("_", " ").title() for c in cabins], key=f"hist_cab_{route_id}") if len(cabins) > 1 else cabins[0].replace("_", " ").title()
+                    points = [p for p in points if (p.get("cabin_class") or "").replace("_", " ").title() == cabin]
+            if not points:
+                st.info("No price history for these dates yet.")
+            else:
+                if any(p["contains_demo_data"] for p in points):
+                    st.caption("Some of these prices are sample data, not real fares.")
+                frame = pd.DataFrame(points)
+                frame["observed_date"] = pd.to_datetime(frame["observed_date"])
+                latest = points[-1]
+                tiles(
+                    tile("Lowest fare lately", money(currency, latest["min_total_price"])),
+                    tile("Typical fare lately", money(currency, latest["median_total_price"])),
+                    tile("Days tracked", str(frame["observed_date"].nunique())),
+                )
+                fig = go.Figure()
+                fig.add_trace(go.Scatter(x=frame["observed_date"], y=frame["median_total_price"], mode="lines", name="Typical fare",
+                                         line={"color": "#8fd0ff", "width": 2.5, "shape": "spline"},
+                                         fill="tonexty", fillcolor="rgba(143,208,255,.12)"))
+                fig.add_trace(go.Scatter(x=frame["observed_date"], y=frame["min_total_price"], mode="lines", name="Lowest fare",
+                                         line={"color": "#ffc27a", "width": 3, "shape": "spline"}))
+                fig.data = fig.data[::-1]  # lowest first so the soft fill sits between the two lines
+                fig.update_yaxes(title=f"Fare ({currency})")
+                heading("How the fare has moved", "Each point is one day we checked.")
+                with st.container(border=True):
+                    st.plotly_chart(style_figure(fig, 380), width="stretch", theme=None, config={"displayModeBar": False})
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        load_error(exc)
+
+# ---------------------------------------------------------------------------------------
+# Price alerts
+# ---------------------------------------------------------------------------------------
+with alerts_tab:
+    try:
+        heading(f"Tell me when a flight to {city} gets cheaper", "We'll message you when the fare reaches your target.")
+        with st.form("create_alert_form"):
+            a_dep = st.date_input("Travel date", value=date.today() + timedelta(days=30), min_value=date.today())
+            a_target = st.number_input("Alert me at or below (USD)", min_value=10.0, max_value=5000.0, value=200.0, step=5.0)
+            f1, f2 = st.columns(2)
+            a_channel = f1.selectbox("Message me by", list(CHANNELS))
+            a_contact = f2.text_input("Your email or Telegram name", placeholder="name@example.com")
+            if st.form_submit_button("Create alert", width="stretch"):
+                resp = api_send(
+                    "POST", "/api/v1/alerts",
+                    json={"route_id": route_id, "departure_date": a_dep.isoformat(), "target_price_usd": a_target,
+                          "channel": CHANNELS[a_channel], "contact": a_contact or None},
+                    timeout=15.0,
+                )
+                resp.raise_for_status()
+                st.success(f"Done. We'll tell you if Cairo to {city} on {nice_date(a_dep.isoformat())} drops to ${a_target:,.0f} or less.")
+
+        active = get_json_live("/api/v1/alerts?active_only=true")
+        heading("Your alerts")
+        if not active:
+            st.info("You don't have any alerts yet.")
+        for a in active:
+            dest = CITY_NAMES.get(a["route_id"].split("-")[-1], a["route_id"])
+            left, right = st.columns([5, 1.2], vertical_alignment="center")
+            with left:
+                html(
+                    f"""
+                    <div class='sf-row'><div class='t'>Cairo to {escape(dest)}</div>
+                    <div class='s'>Travelling {nice_date(a['departure_date'])}</div>
+                    <div class='p'>${float(a['target_price_usd']):,.0f}</div></div>
+                    """
+                )
+            if right.button("Remove", key=f"remove_{a['alert_id']}", width="stretch"):
+                api_send("DELETE", f"/api/v1/alerts/{a['alert_id']}", timeout=15.0).raise_for_status()
+                st.rerun()
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        load_error(exc)
