@@ -27,7 +27,6 @@ def _demo_mode_enabled() -> bool:
 
 
 DEMO_MODE = _demo_mode_enabled()
-PUBLIC_API_URL = os.getenv("SMARTFARE_PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
 
 CITY_NAMES = {"DXB": "Dubai", "JED": "Jeddah", "RUH": "Riyadh", "DOH": "Doha", "AMM": "Amman", "IST": "Istanbul"}
 CHANNELS = {"Email": "email", "Telegram": "telegram", "Slack": "slack", "Everywhere": "all"}
@@ -78,29 +77,39 @@ def api_send(method: str, path: str, **kwargs):
     return httpx.request(method, f"{API_URL}{path}", **kwargs)
 
 
-def build_tracked_booking_url(
+def build_flight_search_url(
     *,
     route_id: str,
     departure_date: str,
     return_date: str | None,
     partner: str,
-    quoted_price: str | float | None = None,
-    quoted_currency: str | None = None,
-    source_tab: str = "booking_advisor",
 ) -> str:
-    params: dict[str, str] = {
-        "route_id": route_id,
-        "departure_date": departure_date,
-        "partner": partner,
-        "source_tab": source_tab,
-    }
-    if return_date:
-        params["return_date"] = return_date
-    if quoted_price is not None:
-        params["quoted_price"] = str(quoted_price)
-    if quoted_currency:
-        params["quoted_currency"] = quoted_currency
-    return f"{PUBLIC_API_URL}/api/v1/redirect/book?{urlencode(params)}"
+    """Build a provider search URL that works without the SmartFare API server."""
+    origin, separator, destination = route_id.upper().partition("-")
+    if not separator or not origin or not destination:
+        raise ValueError(f"Invalid route_id: {route_id!r}")
+
+    departure = date.fromisoformat(departure_date)
+    returning = date.fromisoformat(return_date) if return_date else None
+
+    if partner == "aviasales":
+        return_code = returning.strftime("%d%m") if returning else ""
+        return f"https://www.aviasales.com/search/{origin}{departure:%d%m}{destination}{return_code}1"
+
+    if partner == "skyscanner":
+        return_segment = f"/{returning:%y%m%d}" if returning else ""
+        return (
+            f"https://www.skyscanner.com/transport/flights/{origin.lower()}/"
+            f"{destination.lower()}/{departure:%y%m%d}{return_segment}/"
+        )
+
+    if partner == "google_flights":
+        trip = f"Flights from {origin} to {destination} on {departure.isoformat()}"
+        if returning:
+            trip += f" returning {returning.isoformat()}"
+        return f"https://www.google.com/travel/flights?{urlencode({'q': trip})}"
+
+    raise ValueError(f"Unsupported flight-search partner: {partner!r}")
 
 
 @st.cache_data(ttl=60)
@@ -322,16 +331,16 @@ with plan_tab:
                 items.append(tile("Possible low", f"${rec['expected_min_price_p10']:,.0f}–{rec['expected_min_price_p50']:,.0f}", "USD, an estimate"))
             tiles(*items)
 
-            heading("Where to book", "You'll finish the booking on the partner's site.")
+            heading("Where to search", "Compare current offers on a flight-search site.")
             b1, b2, b3 = st.columns(3)
             for column, label, partner in (
                 (b1, "Aviasales", "aviasales"), (b2, "Google Flights", "google_flights"), (b3, "Skyscanner", "skyscanner"),
             ):
                 column.link_button(
                     f"Open {label}",
-                    build_tracked_booking_url(
+                    build_flight_search_url(
                         route_id=route_id, departure_date=chosen["departure_date"], return_date=chosen.get("return_date"),
-                        partner=partner, quoted_price=rec["current_price"], quoted_currency=cur,
+                        partner=partner,
                     ),
                     width="stretch",
                 )
