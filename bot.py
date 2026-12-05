@@ -1,0 +1,180 @@
+import os, re, time, requests, duckdb
+from datetime import date
+from urllib.parse import urlencode
+from google import genai
+from google.genai import errors
+
+# --- config: fill these in (keep this file private, never upload it to GitHub) ---
+GEMINI_API_KEY = "AQ.Ab8RN6IDOaIBllBB6GuZVqXbBsi5DaKaopZxmxVtwteiwZKkYA"
+TG_TOKEN = "9173660395:AAGqo4e5dc4cg18acepyoMCDSehiTpuztlI"
+ALLOWED = set()  # empty = public, anyone can use the bot. Add Telegram IDs here to restrict it, e.g. {1364052985}
+RATE_LIMIT_SECONDS = 0.5  # minimum gap between one user's messages
+DAILY_LIMIT = 40  # max questions per user per day (protects your Gemini quota)
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")  # works if this file sits in the repo root; otherwise set the full path with forward slashes
+
+client = genai.Client(api_key=GEMINI_API_KEY)
+
+# --- pick a working model ONCE, then stick with it ---
+MODEL = None
+for m in client.models.list():
+    name = m.name.replace("models/", "")
+    if "generateContent" not in (m.supported_actions or []) or "flash" not in name:
+        continue
+    if any(x in name for x in ("image", "tts", "live", "audio", "embedding")):
+        continue
+    try:
+        client.models.generate_content(model=name, contents="Say OK")
+        MODEL = name
+        break
+    except Exception as e:
+        print(name, "->", getattr(e, "code", type(e).__name__))
+if MODEL is None:
+    raise SystemExit("no working model found")
+print("using model:", MODEL)
+
+# --- load the repo's CSVs into an in-memory DuckDB, then lock file access ---
+con = duckdb.connect()
+files = {
+    "flights": "cai_international_flights.csv",
+    "hotels": "destination_hotels.csv",
+    "flights_history": "historical_flights_3yrs.csv",
+    "hotels_history": "historical_hotels_3yrs.csv",
+}
+schema_txt = ""
+for tbl, fname in files.items():
+    path = os.path.join(DATA_DIR, fname).replace(chr(92), "/")
+    con.execute(f"CREATE TABLE {tbl} AS SELECT * FROM read_csv_auto('{path}')")
+    cols = ", ".join(f"{r[0]} {r[1]}" for r in con.execute(f"DESCRIBE {tbl}").fetchall())
+    schema_txt += f"{tbl}({cols})" + chr(10)
+con.execute("SET enable_external_access=false")  # generated SQL can no longer read files
+con.execute("SET lock_configuration=true")
+snap = str(con.execute("SELECT max(collected_at) FROM flights").fetchone()[0])[:10]
+print(schema_txt)
+print("flight snapshot collected on", snap)
+
+# --- telegram loop ---
+api = f"https://api.telegram.org/bot{TG_TOKEN}"
+offset = None
+history = {}  # telegram user id -> last few exchanges (question, SQL, answer)
+last_msg = {}  # telegram user id -> time of last message
+daily = {}  # telegram user id -> (day, questions asked that day)
+print("bot running, Ctrl+C to stop")
+
+while True:
+    try:
+        updates = requests.get(f"{api}/getUpdates", params={"timeout": 30, "offset": offset}, timeout=40).json().get("result", [])
+    except requests.exceptions.RequestException as e:
+        print("telegram connection error:", type(e).__name__)
+        time.sleep(5)
+        continue
+
+    for u in updates:
+        offset = u["update_id"] + 1
+        msg = u.get("message")
+        if not msg or "text" not in msg:
+            continue
+        chat_id, uid, question = msg["chat"]["id"], msg["from"]["id"], msg["text"]
+        print("msg from", uid, ":", question)
+
+        if ALLOWED and uid not in ALLOWED:
+            requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": f"Not authorized. Your ID: {uid}"})
+            continue
+
+        if question.strip().lower() == "/reset":
+            history.pop(uid, None)
+            requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": "Memory cleared."})
+            continue
+
+        if question.strip().lower() == "/start":
+            requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": "Hi! Ask me about flights from Cairo and hotels at the destinations, e.g. 'cheapest flight to Dubai' or 'best hotels in Istanbul under 3000 EGP'. I remember your last few questions. Send /reset to start over."})
+            continue
+
+        now = time.time()
+        if now - last_msg.get(uid, 0) < RATE_LIMIT_SECONDS:
+            continue  # too fast, ignore
+        last_msg[uid] = now
+        day, count = daily.get(uid, (date.today(), 0))
+        if day != date.today():
+            day, count = date.today(), 0
+        if count >= DAILY_LIMIT:
+            requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": "Daily limit reached, try again tomorrow."})
+            continue
+        daily[uid] = (day, count + 1)
+
+        try:
+            today = date.today().isoformat()
+            hist_txt = chr(10).join(f"User: {h['q']}" + chr(10) + f"SQL: {h['sql']}" + chr(10) + f"Answer: {h['a']}" for h in history.get(uid, []))
+
+            # 1. question -> SQL
+            resp = None
+            for attempt in range(3):
+                try:
+                    resp = client.models.generate_content(model=MODEL, contents=f"""You write DuckDB SQL (read-only).
+Tables:
+{schema_txt}
+Notes:
+- flights: REAL Google Flights snapshot from Cairo (CAI), collected {snap}. Prices are in EGP (price_egp).
+- hotels: REAL Google Hotels snapshot, EGP. total_price_egp is for the whole stay (check_in to check_out).
+- flights_history and hotels_history: SYNTHETIC 3-year data, only for price-trend questions. Never use them for current prices.
+- Today is {today}. For flight questions use the flights table and keep only flight_date >= '{today}' unless asked otherwise.
+- When returning flights always SELECT destination and flight_date. When returning hotels always SELECT name and city.
+Conversation so far (oldest first):
+{hist_txt}
+If the question refers to earlier messages (it, that, there, the cheapest one), resolve it using the conversation and the earlier SQL.
+Return ONLY one SELECT query, no explanation, no markdown.
+Question: {question}""")
+                    break
+                except errors.ServerError:
+                    time.sleep(5 * (attempt + 1))
+            fence = chr(96) * 3  # three backticks, built in code so copy/paste can't break the line
+            query = (resp.text or "").replace(fence + "sql", "").replace(fence, "").strip().rstrip(";")
+            assert query.lower().startswith(("select", "with")), query
+
+            # 2. run on the local data
+            cur = con.execute(f"SELECT * FROM ({query}) LIMIT 30")
+            cols = [d[0] for d in cur.description]
+            data = [dict(zip(cols, r)) for r in cur.fetchall()]
+
+            # 3. rows -> answer
+            ans = None
+            for attempt in range(3):
+                try:
+                    ans = client.models.generate_content(model=MODEL, contents=f"""Answer the question using only this data. Be brief. Prices are in EGP.
+If the data came from a history table, say it is synthetic. Flight prices come from a snapshot taken on {snap}, so they may have changed.
+Question: {question}
+Data: {data}""")
+                    break
+                except errors.ServerError:
+                    time.sleep(5 * (attempt + 1))
+            reply = ans.text[:3000]
+            history.setdefault(uid, []).append({"q": question, "sql": query, "a": reply[:500]})
+            history[uid] = history[uid][-4:]
+
+            # 4. booking links, same patterns as the SmartFare dashboard (skipped for synthetic history)
+            links = []
+            if "history" not in query.lower():
+                seen = set()
+                for row in data:
+                    dest, fdate = row.get("destination"), str(row.get("flight_date") or "")[:10]
+                    if dest and fdate and (dest, fdate) not in seen and len(seen) < 3:
+                        seen.add((dest, fdate))
+                        orig = row.get("origin") or "CAI"
+                        d = date.fromisoformat(fdate)
+                        links.append(f"Flights {orig} to {dest} on {fdate}")
+                        links.append("Google Flights: https://www.google.com/travel/flights?" + urlencode({"q": f"Flights from {orig} to {dest} on {fdate}"}))
+                        links.append(f"Skyscanner: https://www.skyscanner.com/transport/flights/{orig.lower()}/{dest.lower()}/{d:%y%m%d}/")
+                        links.append(f"Aviasales: https://www.aviasales.com/search/{orig}{d:%d%m}{dest}1")
+                hotels_seen = set()
+                for row in data:
+                    hn, hc = row.get("name"), row.get("city")
+                    if hn and hc and (hn, hc) not in hotels_seen and len(hotels_seen) < 3:
+                        hotels_seen.add((hn, hc))
+                        links.append(f"{hn}: https://www.google.com/travel/search?" + urlencode({"q": f"{hn} {hc}"}))
+            if links:
+                reply += chr(10) + chr(10) + "Booking links:" + chr(10) + chr(10).join(links)
+        except Exception as e:
+            print("error:", type(e).__name__, str(e)[:300])
+            print("last query:", locals().get("query"))
+            reply = "Sorry, I couldn't answer that. Try rephrasing."
+
+        requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": reply, "disable_web_page_preview": True})
