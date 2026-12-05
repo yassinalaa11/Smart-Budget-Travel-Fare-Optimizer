@@ -74,6 +74,22 @@ SmartFare is a full-stack, Docker-based travel-price intelligence, data warehous
 5. **SerpApi Hotels:** One-time Google Hotels snapshot mart exploration with lowest nightly rates by destination.
 6. **ML Registry & Forecasts:** Live vs. synthetic promotion gate status, walk-forward backtest scorecard (Brier, ROC-AUC, P50 MAE, Simulated Regret), and FastAPI-served flight & hotel lead-time curves.
 
+## Public Dashboard Demo (Streamlit Community Cloud)
+
+The Streamlit dashboard can be hosted as a **sample-data demonstration** without exposing a local computer or database. This mode uses deterministic illustrative responses from `dashboard/demo_data.py`; it does not fetch live prices or save alert/conversion changes.
+
+1. Push the SmartFare repository to GitHub, then open [Streamlit Community Cloud](https://share.streamlit.io/) and choose **Create app**.
+2. Select the SmartFare repository, the branch to publish, and `dashboard/app.py` as the app file.
+3. In **Advanced settings → Secrets**, add:
+
+   ```toml
+   SMARTFARE_DEMO = "1"
+   ```
+
+4. Deploy. `dashboard/requirements.txt` contains the dashboard packages. The `.streamlit/secrets.toml` local secrets file is ignored by Git; enter deployment secrets in Streamlit's settings instead.
+
+The public demo does not host the FastAPI service, PostgreSQL warehouse, Prefect, or dbt. Consequently its sample figures are not live fares, booking redirects are disabled, and alert/conversion writes are disabled. To show live warehouse results, deploy the API and database separately, then configure the dashboard with a reachable API URL and secure credentials.
+
 ## API Endpoints
 
 Interactive schema documentation is available at <http://localhost:8000/docs>:

@@ -8,22 +8,46 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from dashboard.demo_data import demo_get
+
 API_URL = os.getenv("SMARTFARE_API_URL", "http://localhost:8000").rstrip("/")
 PUBLIC_API_URL = os.getenv("SMARTFARE_PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
 
 st.set_page_config(page_title="SmartFare", page_icon="✈️", layout="wide")
 st.title("SmartFare")
-st.caption("Travel-price intelligence platform: booking advisor, Plotly analytics, affiliate attribution, price-drop alerts, and FastAPI ML inference.")
+
+
+def _demo_mode_enabled() -> bool:
+    try:
+        value = st.secrets.get("SMARTFARE_DEMO", os.getenv("SMARTFARE_DEMO", ""))
+    except Exception:
+        value = os.getenv("SMARTFARE_DEMO", "")
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+DEMO_MODE = _demo_mode_enabled()
+if DEMO_MODE:
+    st.caption("Travel-price intelligence platform · Hosted demonstration")
+    st.info(
+        "Demo mode is on: prices and predictions are illustrative sample data, not live quotes. "
+        "Changes such as alerts and affiliate conversions are disabled because this demo has no hosted API/database."
+    )
+else:
+    st.caption("Travel-price intelligence platform: booking advisor, Plotly analytics, affiliate attribution, price-drop alerts, and FastAPI ML inference.")
 
 
 @st.cache_data(ttl=60)
 def get_json(path: str) -> list[dict] | dict:
+    if DEMO_MODE:
+        return demo_get(path)
     response = httpx.get(f"{API_URL}{path}", timeout=15.0)
     response.raise_for_status()
     return response.json()
 
 
 def get_json_live(path: str) -> list[dict] | dict:
+    if DEMO_MODE:
+        return demo_get(path)
     response = httpx.get(f"{API_URL}{path}", timeout=15.0)
     response.raise_for_status()
     return response.json()
@@ -288,6 +312,7 @@ with advisor_tab:
                         quoted_currency=rec["currency_code"],
                     ),
                     use_container_width=True,
+                    disabled=DEMO_MODE,
                 )
                 b2.link_button(
                     "Compare on Google Flights",
@@ -300,6 +325,7 @@ with advisor_tab:
                         quoted_currency=rec["currency_code"],
                     ),
                     use_container_width=True,
+                    disabled=DEMO_MODE,
                 )
                 b3.link_button(
                     "Search on Skyscanner",
@@ -312,7 +338,10 @@ with advisor_tab:
                         quoted_currency=rec["currency_code"],
                     ),
                     use_container_width=True,
+                    disabled=DEMO_MODE,
                 )
+                if DEMO_MODE:
+                    st.caption("Booking redirects and click tracking are available only when connected to the hosted SmartFare API.")
 
             st.divider()
             windows_resp = get_json(f"/api/v1/routes/{selected_route}/cheapest-windows?limit=20")
@@ -382,7 +411,7 @@ with alerts_tab:
                 a_target = st.number_input("Target fare (USD)", min_value=10.0, max_value=5000.0, value=200.0, step=5.0)
                 a_channel = st.selectbox("Notification channel", ["all", "slack", "telegram", "email"])
                 a_contact = st.text_input("Optional contact / label", placeholder="name@example.com or Telegram handle")
-                submitted = st.form_submit_button("Create Alert", use_container_width=True)
+                submitted = st.form_submit_button("Create Alert", use_container_width=True, disabled=DEMO_MODE)
                 if submitted:
                     resp = httpx.post(
                         f"{API_URL}/api/v1/alerts",
@@ -398,7 +427,7 @@ with alerts_tab:
                     resp.raise_for_status()
                     st.success(f"Alert created for {a_route} on {a_dep} at <= USD {a_target:.2f}.")
 
-            if st.button("Run Price Alert Check Now", use_container_width=True):
+            if st.button("Run Price Alert Check Now", use_container_width=True, disabled=DEMO_MODE):
                 check_resp = httpx.post(f"{API_URL}/api/v1/alerts/check", timeout=20.0)
                 check_resp.raise_for_status()
                 res = check_resp.json()
@@ -412,7 +441,7 @@ with alerts_tab:
                     for a in active_alerts
                 }
                 chosen_del = st.selectbox("Select alert to deactivate", list(del_options), key="deactivate_alert_sel")
-                if st.button("Deactivate Selected Alert"):
+                if st.button("Deactivate Selected Alert", disabled=DEMO_MODE):
                     del_resp = httpx.delete(f"{API_URL}/api/v1/alerts/{del_options[chosen_del]}", timeout=15.0)
                     del_resp.raise_for_status()
                     st.success("Alert deactivated.")
@@ -441,7 +470,7 @@ with alerts_tab:
                             c_sub = st.selectbox("Click sub_id", unconverted)
                             c_val = st.number_input("Booking Value (USD)", min_value=20.0, max_value=10000.0, value=240.0, step=10.0)
                             c_comm = st.number_input("Commission (USD)", min_value=0.0, max_value=1000.0, value=7.20, step=0.5)
-                            if st.form_submit_button("Record Confirmed Conversion"):
+                            if st.form_submit_button("Record Confirmed Conversion", disabled=DEMO_MODE):
                                 w_resp = httpx.post(
                                     f"{API_URL}/api/v1/affiliate/conversions",
                                     json={
