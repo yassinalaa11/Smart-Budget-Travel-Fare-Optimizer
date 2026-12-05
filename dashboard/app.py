@@ -8,7 +8,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from dashboard.demo_data import demo_get
+from demo_data import demo_get
 
 API_URL = os.getenv("SMARTFARE_API_URL", "http://localhost:8000").rstrip("/")
 PUBLIC_API_URL = os.getenv("SMARTFARE_PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
