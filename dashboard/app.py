@@ -28,7 +28,11 @@ def _demo_mode_enabled() -> bool:
 
 DEMO_MODE = _demo_mode_enabled()
 
-CITY_NAMES = {"DXB": "Dubai", "JED": "Jeddah", "RUH": "Riyadh", "DOH": "Doha", "AMM": "Amman", "IST": "Istanbul"}
+CITY_NAMES = {
+    "LHR": "London", "CDG": "Paris", "FRA": "Frankfurt", "FCO": "Rome", "IST": "Istanbul", "ATH": "Athens",
+    "DXB": "Dubai", "DOH": "Doha", "AUH": "Abu Dhabi", "JED": "Jeddah", "RUH": "Riyadh", "AMM": "Amman",
+    "JFK": "New York", "YYZ": "Toronto", "BOM": "Mumbai",
+}
 CHANNELS = {"Email": "email", "Telegram": "telegram", "Slack": "slack", "Everywhere": "all"}
 
 st.set_page_config(page_title="SmartFare", page_icon="✈️", layout="wide")
