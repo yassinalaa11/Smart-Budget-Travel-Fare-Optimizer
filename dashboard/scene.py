@@ -159,8 +159,34 @@ SCENES = {
                      cloud="255,190,200,.55", far="#93628f", near="#2a1e4a", city=_istanbul()),
 }
 
+def _varied_city(seed, sky, sun, stars, cloud, far, near):
+    """A distinct colour palette and modern skyline for a city without a landmark illustration."""
+    city = _sky_city(
+        _blocks(seed, 45, 150, 22, 48),
+        _blocks(seed + 1, 12, 88, 24, 58),
+    )
+    return dict(sky=sky, sun=sun, stars=stars, cloud=cloud, far=far, near=near, city=city)
+
+
+# Additional destinations use separate palettes and skyline silhouettes instead of Cairo's fallback.
+SCENES.update({
+    "london": _varied_city(81, "#17264f 0%,#466b9b 42%,#a6bfd7 78%,#f2c9a6 100%", (75, 75, "255,220,175"), 0.1, "220,232,245,.42", "#708daf", "#172b4d"),
+    "paris": _varied_city(83, "#38224f 0%,#9b5d83 40%,#e8a0a0 72%,#ffd39a 100%", (28, 72, "255,205,155"), 0.15, "255,220,225,.48", "#c27f9c", "#3d2347"),
+    "frankfurt": _varied_city(85, "#092f45 0%,#16728b 42%,#79bac2 76%,#f2c48c 100%", (78, 70, "255,220,160"), 0.0, "200,235,240,.38", "#4e9aa6", "#102e42"),
+    "rome": _varied_city(87, "#50304a 0%,#aa5e62 42%,#ed9b72 76%,#ffd39a 100%", (38, 72, "255,214,155"), 0.0, "255,218,190,.42", "#bd7a70", "#462a3d"),
+    "athens": _varied_city(89, "#164c68 0%,#3c9baa 45%,#9bd0c8 78%,#f5d89c 100%", (25, 68, "255,232,175"), 0.0, "220,245,240,.4", "#6caeaa", "#18374d"),
+    "abu_dhabi": _varied_city(91, "#073c4d 0%,#128b91 42%,#85cbb3 76%,#f4d08c 100%", (78, 64, "255,225,160"), 0.0, "220,250,235,.34", "#58a9a0", "#0c3442"),
+    "new_york": _varied_city(93, "#16183d 0%,#4b4c91 42%,#a073a5 76%,#f5a879 100%", (65, 70, "255,197,150"), 0.4, "220,205,255,.35", "#706caa", "#211a3d"),
+    "toronto": _varied_city(95, "#103651 0%,#317f9f 43%,#9bc9d5 78%,#f5d5aa 100%", (24, 68, "255,230,185"), 0.0, "220,240,250,.4", "#679bb4", "#17334e"),
+    "mumbai": _varied_city(97, "#4b244c 0%,#a33e75 42%,#ed826e 76%,#ffd18a 100%", (70, 72, "255,205,135"), 0.1, "255,205,200,.4", "#bb6680", "#442044"),
+})
+
 # Which scene goes with which airport code the API uses.
-CITY_SCENE = {"DXB": "dubai", "JED": "jeddah", "RUH": "riyadh", "DOH": "doha", "AMM": "amman", "IST": "istanbul"}
+CITY_SCENE = {
+    "DXB": "dubai", "JED": "jeddah", "RUH": "riyadh", "DOH": "doha", "AMM": "amman", "IST": "istanbul",
+    "LHR": "london", "CDG": "paris", "FRA": "frankfurt", "FCO": "rome", "ATH": "athens",
+    "AUH": "abu_dhabi", "JFK": "new_york", "YYZ": "toronto", "BOM": "mumbai",
+}
 
 # ----------------------------------------------------------------------------------------
 # Page styling (glass cards, type, widgets).
