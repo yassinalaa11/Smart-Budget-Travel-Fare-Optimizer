@@ -1,6 +1,6 @@
 # SmartFare
 
-SmartFare is a full-stack, Docker-based travel-price intelligence, data warehouse, and booking recommendation platform. PostgreSQL stores partitioned raw provider responses, daily FX rates, affiliate click attribution, price alerts, and a Medallion star schema; Prefect orchestrates daily ingestion, warehouse builds, alert checks, and weekly ML retraining; dbt transforms and tests Silver and Gold models; FastAPI serves analytics, recommendations, ML inference, and tracked affiliate redirects; and Streamlit delivers a six-tab interactive Plotly dashboard.
+SmartFare is a Docker-based travel-price analytics prototype. It includes a PostgreSQL warehouse, dbt transformations, Prefect ingestion flows, a FastAPI backend, and a Streamlit dashboard. The dashboard currently has five sections: trip planning, flight deals, hotel deals, price history, and price alerts. Its public demo can use sample data; it is not a live fare-search or booking service.
 
 ## Architecture Overview
 
@@ -65,14 +65,17 @@ SmartFare is a full-stack, Docker-based travel-price intelligence, data warehous
    - **FastAPI OpenAPI Docs:** <http://localhost:8000/docs>
    - **Prefect UI:** <http://localhost:4200>
 
-## Dashboard Tabs
+## Dashboard Sections
 
-1. **Booking Advisor:** Book Now / Wait / Neutral recommendations, tracked affiliate deep-link buttons, Plotly 25th–75th percentile Booking Curve, Flight + Hotel Total Trip Cost Heatmap, and USD-normalized cheapest travel windows.
-2. **Price Alerts & Affiliate:** Create/deactivate target-price alerts, trigger immediate alert evaluation, inspect tracked `sub_id` click logs, simulate partner conversion webhooks, and track Commission USD & RPM.
-3. **Observed Flights:** Interactive Plotly trend charts of provider observations collected into Gold marts.
-4. **SerpApi Flights:** One-time Google Flights snapshot mart exploration by Cairo route.
-5. **SerpApi Hotels:** One-time Google Hotels snapshot mart exploration with lowest nightly rates by destination.
-6. **ML Registry & Forecasts:** Live vs. synthetic promotion gate status, walk-forward backtest scorecard (Brier, ROC-AUC, P50 MAE, Simulated Regret), and FastAPI-served flight & hotel lead-time curves.
+The current `dashboard/app.py` interface has five sections:
+
+1. **Plan your trip:** Select a destination and travel date; view the fare recommendation, booking-search links, cheapest sample/observed travel dates, and charts.
+2. **Flight deals:** Compare available fares by travel date.
+3. **Hotel deals:** Browse hotel-price observations for the selected destination and stay dates.
+4. **Price history:** Review recorded fare observations for the selected route and travel dates.
+5. **Price alerts:** Create a price alert. In public demo mode, write actions are simulated and are not saved.
+
+The sample-data mode is marked in the interface. Sample values are illustrative and must not be presented as live market prices or validated predictions. Some views require the API and database to be running with matching data; the standalone public Streamlit demo does not include those services.
 
 ## Public Dashboard Demo (Streamlit Community Cloud)
 
