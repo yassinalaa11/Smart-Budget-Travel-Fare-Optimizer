@@ -19,7 +19,11 @@ API_URL = os.getenv("SMARTFARE_API_URL", "http://localhost:8000").rstrip("/")
 DEMO_MODE = os.getenv("SMARTFARE_DEMO", "").strip().lower() in {"1", "true", "yes"}
 PUBLIC_API_URL = os.getenv("SMARTFARE_PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
 
-CITY_NAMES = {"DXB": "Dubai", "JED": "Jeddah", "RUH": "Riyadh", "DOH": "Doha", "AMM": "Amman", "IST": "Istanbul"}
+CITY_NAMES = {
+    "LHR": "London", "CDG": "Paris", "FRA": "Frankfurt", "FCO": "Rome", "IST": "Istanbul", "ATH": "Athens",
+    "DXB": "Dubai", "DOH": "Doha", "AUH": "Abu Dhabi", "JED": "Jeddah", "RUH": "Riyadh", "AMM": "Amman",
+    "JFK": "New York", "YYZ": "Toronto", "BOM": "Mumbai",
+}
 CHANNELS = {"Email": "email", "Telegram": "telegram", "Slack": "slack", "Everywhere": "all"}
 
 st.set_page_config(page_title="SmartFare", page_icon="✈️", layout="wide")

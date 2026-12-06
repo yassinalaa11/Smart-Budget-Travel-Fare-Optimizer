@@ -10,12 +10,21 @@ from datetime import date, timedelta
 from urllib.parse import parse_qs, urlparse
 
 ROUTES = {
+    "CAI-LHR": ("LHR", "London", 24000),
+    "CAI-CDG": ("CDG", "Paris", 22500),
+    "CAI-FRA": ("FRA", "Frankfurt", 21500),
+    "CAI-FCO": ("FCO", "Rome", 19500),
+    "CAI-IST": ("IST", "Istanbul", 11000),
+    "CAI-ATH": ("ATH", "Athens", 16000),
     "CAI-DXB": ("DXB", "Dubai", 13500),
+    "CAI-DOH": ("DOH", "Doha", 13400),
+    "CAI-AUH": ("AUH", "Abu Dhabi", 14000),
     "CAI-JED": ("JED", "Jeddah", 10100),
     "CAI-RUH": ("RUH", "Riyadh", 9300),
-    "CAI-DOH": ("DOH", "Doha", 13400),
     "CAI-AMM": ("AMM", "Amman", 11800),
-    "CAI-IST": ("IST", "Istanbul", 11000),
+    "CAI-JFK": ("JFK", "New York", 38000),
+    "CAI-YYZ": ("YYZ", "Toronto", 41000),
+    "CAI-BOM": ("BOM", "Mumbai", 21000),
 }
 EGP_PER_USD = 49.0
 TODAY = date(2026, 12, 4)

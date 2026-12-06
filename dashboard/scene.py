@@ -139,6 +139,99 @@ def _cairo():
     return _sky_city(_blocks(71, 20, 100, 22, 46, gaps), pyramids + tower + mosque + _blocks(72, 6, 48, 26, 56, gaps))
 
 
+def _ring(cx, cy, r, t):
+    """A hollow circle (used for the London Eye)."""
+    ri = r - t
+    return (f"M{cx - r} {cy}a{r} {r} 0 1 1 {2 * r} 0a{r} {r} 0 1 1 -{2 * r} 0z"
+            f"M{cx - ri} {cy}a{ri} {ri} 0 1 0 {2 * ri} 0a{ri} {ri} 0 1 0 -{2 * ri} 0z")
+
+
+def _hole(x, y, w, h):
+    """A rectangular window cut out of a building."""
+    return f"M{x} {y}v{h}h{w}v-{h}z"
+
+
+def _london():
+    big_ben = _rect(522, 100, 28, 220) + _poly((518, 100), (536, 36), (554, 100)) + _rect(516, 92, 40, 10) + _rect(534, 20, 4, 18)
+    parliament = _rect(380, 262, 140, 58) + "".join(_rect(392 + i * 36, 238, 10, 26) + _poly((390 + i * 36, 238), (397 + i * 36, 214), (404 + i * 36, 238)) for i in range(3))
+    eye = _ring(1160, 206, 112, 5) + _rect(1156, 206, 8, 114) + _poly((1120, 320), (1160, 206), (1200, 320), (1190, 320), (1160, 230), (1130, 320))
+    shard = _poly((940, 320), (978, 14), (1016, 320))
+    bridge = _rect(1280, 170, 30, 150) + _poly((1278, 170), (1295, 130), (1312, 170)) + _rect(1396, 170, 30, 150) + _poly((1394, 170), (1411, 130), (1428, 170)) \
+        + _rect(1310, 196, 86, 6) + _rect(1250, 262, 60, 7) + _rect(1396, 262, 60, 7)
+    gaps = [(370, 570), (930, 1030), (1040, 1280), (1270, 1470)]
+    return _sky_city(_blocks(81, 30, 100, 22, 46, gaps), big_ben + parliament + shard + eye + bridge + _blocks(82, 8, 56, 26, 58, gaps))
+
+
+def _paris():
+    pts = [(690, 320), (710, 320), (742, 252), (758, 252), (790, 320), (810, 320), (778, 196), (770, 150), (764, 100), (758, 50), (750, 6),
+           (742, 50), (736, 100), (730, 150), (722, 196)]
+    eiffel = _poly(*pts) + _rect(722, 196, 56, 5) + _rect(732, 140, 36, 4)
+    sacre = _rect(1180, 250, 80, 70) + _dome(1220, 250, 30, 1.1) + _dome(1188, 258, 12) + _dome(1252, 258, 12) + _rect(1217, 190, 6, 14)
+    invalides = _rect(380, 262, 90, 58) + _dome(425, 262, 28, 1.1) + _rect(423, 205, 4, 16)
+    gaps = [(670, 830), (1170, 1270), (370, 480)]
+    return _sky_city(_blocks(91, 24, 70, 22, 40, gaps), eiffel + sacre + invalides + _blocks(92, 8, 50, 24, 44, gaps))
+
+
+def _frankfurt():
+    towers = ""
+    for x, top, w in [(560, 90, 44), (620, 150, 40), (690, 60, 46), (760, 120, 36), (880, 40, 50), (950, 130, 42), (1020, 100, 40), (1090, 160, 38)]:
+        towers += _rect(x, top, w) + _rect(x + w // 2 - 1, top - 26, 2, 26)
+    main = _rect(1150, 70, 46) + _poly((1150, 70), (1173, 40), (1196, 70)) + _rect(1172, 6, 2, 36)
+    gaps = [(550, 1200)]
+    water = _rect(0, 310, W, 10)
+    return _sky_city(_blocks(101, 30, 90, 24, 50, gaps), towers + main + _blocks(102, 8, 50, 26, 56, gaps) + water)
+
+
+def _rome():
+    colosseum = _rect(260, 220, 250, 100) + "".join(_hole(272 + i * 24, y, 12, 17) for i in range(10) for y in (232, 262, 292))
+    peters = _rect(930, 210, 150, 110) + _dome(1005, 210, 62, 1.0) + _rect(1001, 128, 8, 22) + _rect(1003, 116, 4, 14)
+    pines = "".join(_rect(x, 252, 5, 68) + _dome(x + 2, 262, 30, 0.45) for x in (600, 640, 700, 1130, 1200))
+    gaps = [(250, 520), (920, 1090), (590, 730), (1120, 1240)]
+    return _sky_city(_hills(111, 250, 24, 200, 12, 26, (6, 24)), colosseum + peters + pines + _blocks(112, 6, 46, 26, 54, gaps))
+
+
+def _athens():
+    rock = _poly((340, 320), (400, 236), (720, 236), (790, 320))
+    columns = "".join(_rect(436 + i * 34, 188, 10, 40) for i in range(8))
+    parthenon = rock + _rect(424, 226, 276, 12) + columns + _rect(424, 176, 276, 12) + _poly((424, 176), (562, 142), (700, 176))
+    gaps = [(330, 800)]
+    return _sky_city(_hills(121, 250, 26, 220, 10, 22, (4, 22)), parthenon + _blocks(122, 10, 44, 22, 46, gaps))
+
+
+def _abu_dhabi():
+    mosque = _rect(560, 262, 480, 58) + _dome(800, 262, 66, 1.0) + _dome(690, 262, 34, 1.0) + _dome(910, 262, 34, 1.0) \
+        + _dome(610, 270, 20, 1.0) + _dome(990, 270, 20, 1.0) + _rect(796, 168, 8, 16) \
+        + _minaret(540, 130, 9) + _minaret(1060, 130, 9) + _minaret(580, 160, 7) + _minaret(1020, 160, 7)
+    etihad = "".join(_poly((x, H), (x, t + 40), (x + 36, t), (x + 36, H)) for x, t in [(1180, 90), (1226, 50), (1272, 120), (1318, 70)])
+    gaps = [(530, 1080), (1170, 1360)]
+    return _sky_city(_blocks(131, 20, 90, 24, 50, gaps), mosque + etihad + _blocks(132, 8, 48, 26, 56, gaps))
+
+
+def _new_york():
+    empire = _rect(700, 170, 56) + _rect(710, 128, 36) + _rect(718, 96, 20) + _poly((722, 96), (728, 30), (734, 96)) + _rect(727, 6, 2, 26)
+    wtc = _poly((880, 320), (890, 90), (910, 90), (920, 320)) + _poly((890, 90), (900, 6), (910, 90))
+    chrysler = _rect(1080, 150, 44) + _poly((1080, 150), (1102, 70), (1124, 150)) + _poly((1096, 70), (1102, 8), (1108, 70))
+    gaps = [(690, 770), (870, 930), (1070, 1135)]
+    return _sky_city(_blocks(141, 50, 170, 20, 40, gaps), empire + wtc + chrysler + _blocks(142, 30, 130, 22, 44, gaps))
+
+
+def _toronto():
+    cn = _poly((792, 320), (797, 124), (803, 124), (808, 320)) + _poly((774, 108), (826, 108), (814, 126), (786, 126)) + _rect(780, 100, 40, 10) \
+        + _poly((797, 100), (800, 4), (803, 100))
+    dome = _dome(960, 292, 52, 0.55) + _rect(908, 292, 104, 28)
+    gaps = [(760, 840), (900, 1020)]
+    return _sky_city(_blocks(151, 40, 140, 20, 42, gaps), cn + dome + _blocks(152, 20, 100, 22, 46, gaps) + _rect(0, 312, W, 8))
+
+
+def _mumbai():
+    gateway = _rect(560, 236, 110, 84) + "M606 320h18v-34a9 9 0 0 0 -18 0z" + _dome(615, 232, 16, 1.0) + _dome(572, 238, 10) + _dome(658, 238, 10) + _rect(556, 232, 118, 6)
+    pylons = "".join(_rect(x, 60, 10, 260) for x in (1040, 1230))
+    cables = "".join(_poly((px + 5, 62), (px + 5 + d, 296), (px + 7 + d, 296)) for px in (1040, 1230) for d in range(-150, 151, 30) if d)
+    sea_link = pylons + cables + _rect(880, 292, 560, 8) + _rect(0, 312, W, 8)
+    gaps = [(550, 680), (870, 1450)]
+    return _sky_city(_blocks(161, 40, 150, 22, 44, gaps), gateway + sea_link + _blocks(162, 20, 90, 24, 50, gaps))
+
+
 # ----------------------------------------------------------------------------------------
 # Scenes: sky colours, light source, cloud tint, skyline tints.
 # ----------------------------------------------------------------------------------------
@@ -157,10 +250,32 @@ SCENES = {
                   cloud="255,225,200,.6", far="#b98a82", near="#4a3447", city=_amman()),
     "istanbul": dict(sky="#2a2d6b 0%,#7a4f9a 35%,#f08a8a 68%,#ffc58a 100%", sun=(34, 76, "255,200,150"), stars=0.15,
                      cloud="255,190,200,.55", far="#93628f", near="#2a1e4a", city=_istanbul()),
+    "london": dict(sky="#1d2540 0%,#4a5a85 40%,#c88aa0 72%,#ffc9a0 100%", sun=(30, 80, "255,190,160"), stars=0.15,
+                   cloud="210,215,235,.5", far="#5d6a94", near="#161b33", city=_london()),
+    "paris": dict(sky="#241a4a 0%,#7c4a8c 38%,#f08aa0 70%,#ffd2a0 100%", sun=(62, 78, "255,200,180"), stars=0.2,
+                  cloud="255,205,215,.55", far="#8a5a90", near="#241a40", city=_paris()),
+    "frankfurt": dict(sky="#0f2748 0%,#2f5f93 45%,#7fb0cf 75%,#f2d7b0 100%", sun=(75, 80, "255,225,180"), stars=0.0,
+                      cloud="235,242,255,.55", far="#4d7ca6", near="#0f2240", city=_frankfurt()),
+    "rome": dict(sky="#3a1f3f 0%,#9a4a4a 38%,#f08a4a 70%,#ffd08a 100%", sun=(45, 78, "255,190,110"), stars=0.1,
+                 cloud="255,190,150,.5", far="#b0604a", near="#3a1a28", city=_rome()),
+    "athens": dict(sky="#12427a 0%,#2f86c0 42%,#8ccfe0 74%,#ffe0a8 100%", sun=(68, 72, "255,232,170"), stars=0.0,
+                   cloud="255,255,255,.6", far="#5aa0c0", near="#1d3d5c", city=_athens()),
+    "abudhabi": dict(sky="#15305a 0%,#2f7f9a 40%,#f2a98a 76%,#ffe0b0 100%", sun=(40, 78, "255,214,160"), stars=0.1,
+                     cloud="255,215,190,.5", far="#5f9aa8", near="#17304a", city=_abu_dhabi()),
+    "newyork": dict(sky="#0c1034 0%,#2f2f78 38%,#b0507f 68%,#ff9c5a 100%", sun=(55, 80, "255,170,110"), stars=0.6,
+                    cloud="230,160,190,.4", far="#52407e", near="#0c1030", city=_new_york()),
+    "toronto": dict(sky="#0a1b3c 0%,#1f4f86 45%,#5f9fc0 78%,#e6c7a0 100%", sun=(20, 26, "230,238,255"), stars=0.5,
+                    cloud="170,200,230,.35", far="#2e5a86", near="#09162e", city=_toronto()),
+    "mumbai": dict(sky="#2b1d4a 0%,#8a3f6a 36%,#f07a5a 68%,#ffc47a 100%", sun=(35, 76, "255,190,120"), stars=0.2,
+                   cloud="255,180,160,.5", far="#a0506a", near="#2e1830", city=_mumbai()),
 }
 
 # Which scene goes with which airport code the API uses.
-CITY_SCENE = {"DXB": "dubai", "JED": "jeddah", "RUH": "riyadh", "DOH": "doha", "AMM": "amman", "IST": "istanbul"}
+CITY_SCENE = {
+    "DXB": "dubai", "JED": "jeddah", "RUH": "riyadh", "DOH": "doha", "AMM": "amman", "IST": "istanbul",
+    "LHR": "london", "CDG": "paris", "FRA": "frankfurt", "FCO": "rome", "ATH": "athens",
+    "AUH": "abudhabi", "JFK": "newyork", "YYZ": "toronto", "BOM": "mumbai",
+}
 
 # ----------------------------------------------------------------------------------------
 # Page styling (glass cards, type, widgets).
@@ -313,7 +428,7 @@ PLANE_SVG = """
 JS = r"""
 (function () {
   const SCENES = __SCENES__, PLANE = __PLANE__, KEY = __KEY__;
-  if (window.__sf) { window.__sf.setScene(KEY); return; }
+  if (window.__sf) { window.__sf.setScene(KEY, SCENES[KEY]); return; }
   const doc = document, body = doc.body;
   const mk = (id) => { const d = doc.createElement('div'); d.id = id; body.appendChild(d); return d; };
   const sky = mk('sf-sky'), clouds = mk('sf-clouds'), fx = mk('sf-fx'), city = mk('sf-city');
@@ -343,8 +458,8 @@ JS = r"""
   const bgs = [slot(sky, 'sf-bg'), slot(sky, 'sf-bg')], cts = [slot(city, 'sf-cityl'), slot(city, 'sf-cityl')];
   let cur = -1, key = null;
 
-  function setScene(k) {
-    const sc = SCENES[k] || SCENES.cairo; if (k === key) return; key = k;
+  function setScene(k, sc) {
+    if (!sc || k === key) return; key = k;
     const n = (cur + 1) % 2, bg = bgs[n], ct = cts[n];
     const [sx, sy, sc_] = [sc.sun[0], sc.sun[1], sc.sun[2]];
     let stars = '';
@@ -416,7 +531,7 @@ JS = r"""
 
   addEventListener('pointerdown', launch, { passive: true });
   window.__sf = { setScene, launch };
-  setScene(KEY);
+  setScene(KEY, SCENES[KEY]);
 })();
 """
 
@@ -429,7 +544,7 @@ def apply_theme() -> None:
 def set_scene(key: str) -> None:
     """Show the sky and skyline for `key` and make clicks launch planes."""
     key = key if key in SCENES else "cairo"
-    payload = {k: {f: v for f, v in s.items()} for k, s in SCENES.items()}
+    payload = {key: SCENES[key]}  # only the scene being shown is sent
     script = (
         JS.replace("__SCENES__", json.dumps(payload))
         .replace("__PLANE__", json.dumps(PLANE_SVG))
