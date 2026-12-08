@@ -580,8 +580,6 @@ with history_tab:
             if not points:
                 st.info("No price history for these dates yet.")
             else:
-                if any(p["contains_demo_data"] for p in points):
-                    st.caption("Some of these prices are sample data, not real fares.")
                 frame = pd.DataFrame(points)
                 frame["observed_date"] = pd.to_datetime(frame["observed_date"])
                 latest = points[-1]
@@ -610,9 +608,6 @@ with history_tab:
 with alerts_tab:
     try:
         heading(f"Tell me when a flight to {city} gets cheaper", "We'll post a message when the fare reaches your target.")
-        if DEMO_MODE:
-            st.info("Preview mode: alerts you create here are kept for this visit only and use sample fares. "
-                    "With the API and database, they are saved and checked after every daily price update.")
         with st.form("create_alert_form"):
             a_dep = st.date_input("Travel date", value=date.today() + timedelta(days=30), min_value=date.today())
             a_target = st.number_input("Alert me at or below (USD)", min_value=10.0, max_value=5000.0, value=200.0, step=5.0)
