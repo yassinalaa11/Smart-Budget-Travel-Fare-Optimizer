@@ -33,7 +33,7 @@ CITY_NAMES = {
     "DXB": "Dubai", "DOH": "Doha", "AUH": "Abu Dhabi", "JED": "Jeddah", "RUH": "Riyadh", "AMM": "Amman",
     "JFK": "New York", "YYZ": "Toronto", "BOM": "Mumbai",
 }
-CHANNELS = {"Email": "email", "Telegram": "telegram", "Slack": "slack", "Everywhere": "all"}
+CHANNELS = {"Telegram": "telegram", "Slack": "slack", "Both": "all"}
 
 st.set_page_config(page_title="SmartFare", page_icon="✈️", layout="wide")
 apply_theme()
@@ -330,7 +330,8 @@ with plan_tab:
             vs_usual = "About the usual price" if abs(diff) < 3 else f"{abs(diff):.0f}% {'below' if diff < 0 else 'above'} usual"
             items = [tile("Cheapest fare today", money(cur, now_price)),
                      tile("Usual fare", money(cur, usual), vs_usual)]
-            if rec.get("drop_probability") is not None:
+            # In preview mode these numbers are random sample values, not model output, so they stay hidden.
+            if rec.get("drop_probability") is not None and not DEMO_MODE:
                 items.append(tile("Chance the fare drops", f"{rec['drop_probability'] * 100:.0f}%", "an estimate, not a promise"))
                 items.append(tile("Possible low", f"${rec['expected_min_price_p10']:,.0f}–{rec['expected_min_price_p50']:,.0f}", "USD, an estimate"))
             tiles(*items)
@@ -540,22 +541,26 @@ with history_tab:
 # ---------------------------------------------------------------------------------------
 with alerts_tab:
     try:
-        heading(f"Tell me when a flight to {city} gets cheaper", "We'll message you when the fare reaches your target.")
+        heading(f"Tell me when a flight to {city} gets cheaper", "We'll post a message when the fare reaches your target.")
+        if DEMO_MODE:
+            st.info("Preview mode: alerts are not saved or sent here. They work when SmartFare runs with its API and database.")
         with st.form("create_alert_form"):
             a_dep = st.date_input("Travel date", value=date.today() + timedelta(days=30), min_value=date.today())
             a_target = st.number_input("Alert me at or below (USD)", min_value=10.0, max_value=5000.0, value=200.0, step=5.0)
-            f1, f2 = st.columns(2)
-            a_channel = f1.selectbox("Message me by", list(CHANNELS))
-            a_contact = f2.text_input("Your email or Telegram name", placeholder="name@example.com")
+            a_channel = st.selectbox("Send it to", list(CHANNELS))
+            st.caption("Alerts go to the Slack or Telegram channel set up for this SmartFare installation.")
             if st.form_submit_button("Create alert", width="stretch"):
                 resp = api_send(
                     "POST", "/api/v1/alerts",
                     json={"route_id": route_id, "departure_date": a_dep.isoformat(), "target_price_usd": a_target,
-                          "channel": CHANNELS[a_channel], "contact": a_contact or None},
+                          "channel": CHANNELS[a_channel], "contact": None},
                     timeout=15.0,
                 )
                 resp.raise_for_status()
-                st.success(f"Done. We'll tell you if Cairo to {city} on {nice_date(a_dep.isoformat())} drops to ${a_target:,.0f} or less.")
+                if DEMO_MODE:
+                    st.warning("Preview mode: this alert was not saved.")
+                else:
+                    st.success(f"Done. We'll tell you if Cairo to {city} on {nice_date(a_dep.isoformat())} drops to ${a_target:,.0f} or less.")
 
         active = get_json_live("/api/v1/alerts?active_only=true")
         heading("Your alerts")

@@ -1,10 +1,15 @@
 # SmartFare — Instructor Demo Walkthrough
 
-A 10–15 minute live walkthrough demonstrating SmartFare end-to-end: ETL orchestration, Bronze → Silver → Gold warehouse testing, decision-focused ML with promotion gates, interactive Plotly analytics, affiliate click attribution, and automated CI tests.
+A 10–15 minute live walkthrough of the SmartFare course project prototype: ETL orchestration, Bronze → Silver → Gold warehouse testing, decision-focused ML with promotion gates, the interactive dashboard, price alerts, and automated CI tests.
+
+Two ways to show the dashboard:
+
+- **Public sample-data demo:** <https://smartfare.streamlit.app/> runs only the Streamlit app with sample data. Use it for Steps 2 and 3. It does not run the API, database, Prefect, or dbt, so Steps 1, 4, and 5 need the local Docker stack.
+- **Local Docker stack:** everything below, with the dashboard at <http://localhost:8501>.
 
 ## Pre-Demo Checklist (2 Minutes Before Presenting)
 
-Run inside `C:\Users\mohamed\SmartFare>`:
+Run from the repository folder on the presenting computer:
 
 ```cmd
 docker compose ps
@@ -38,42 +43,55 @@ Open three browser tabs side-by-side:
 
 ---
 
-## Step 2 — Booking Advisor, Plotly Analytics & FX Pairing (3 Minutes)
+## Step 2 — Plan your trip: Recommendation, Booking Curve & Trip Cost (3 Minutes)
 
-1. Open **Streamlit → Booking Advisor** and select **`CAI → DXB`**.
-2. Toggle between a near-term date (`2026-11-29`, 4 days out → **`BOOK_NOW`** advance-purchase cliff) and a far-out date (`2027-01-14`, 50 days out → **`NEUTRAL`** near route median).
-3. Point out the two side-by-side Plotly visualizations:
-   - **Historical Booking Curve:** Shaded 25th–75th percentile fare cone as `days_to_departure` counts down, with a red diamond marking the selected trip's USD quote.
-   - **Total Trip Cost Heatmap:** Combined Flight + Hotel USD total across departure dates and stay lengths (3, 5, 7, 10 nights).
-4. Scroll to **Cheapest Travel Windows** showing EGP flight fares paired with destination hotels and normalized to USD via `public.fx_rates`.
+1. Open the dashboard, pick **Dubai** at the top, and stay on **Plan your trip**.
+2. Choose a travel date in **When do you want to travel?** and read the verdict (**Book now**, **Wait a little**, or **Fair price**) with today's fare vs. the usual fare. Switch to a date further out to show the verdict change.
+3. Show **Where to search**: the Aviasales, Google Flights, and Skyscanner buttons open each site's search for the chosen route and dates.
+4. Scroll through the three analytics views:
+   - **Cheapest dates to go:** flight plus hotel totals, lowest first, normalized via `public.fx_rates`.
+   - **When fares are lowest:** the booking curve with the shaded 25th–75th percentile range by days before departure and a marker for the chosen dates.
+   - **What a whole trip costs:** the flight + hotel USD heatmap across leaving dates and stays of 3, 5, 7, and 10 nights.
+5. On the local stack only, point out the **Chance the fare drops** and **Possible low** tiles, and explain they are estimates (see Step 4). The public demo hides them because its numbers are sample values.
 
 ---
 
-## Step 3 — Monetization Loop: Affiliate Attribution & Price Alerts (3 Minutes)
+## Step 3 — Flight deals, Hotel deals, Price history & Price alerts (3 Minutes)
 
-1. Still in **Booking Advisor**, click **Book on Aviasales** (or run the redirect `curl` below) to show the `302` redirect logging a unique `sub_id`:
+1. **Flight deals:** the lowest fare for each travel date from the Google Flights (SerpApi) snapshot, and the fares-by-day chart.
+2. **Hotel deals:** sort by price or rating, lower the nightly budget slider, and tick **Free cancellation**.
+3. **Price history:** pick travel dates to show how the lowest and typical fare moved across the days prices were collected.
+4. **Price alerts** (local stack): create an alert for Dubai at a target such as `USD 210`, show it under **Your alerts**, then trigger an immediate check from the terminal:
 
    ```cmd
-   curl -i "http://localhost:8000/api/v1/redirect/book?route_id=CAI-DXB&departure_date=2027-01-14&partner=aviasales&quoted_price=193.42&quoted_currency=USD"
+   curl -X POST http://localhost:8000/api/v1/alerts/check
    ```
 
-2. Switch to **Streamlit → Price Alerts & Affiliate**:
-   - Show the newly logged click row and its `sub_id`.
-   - Open **Simulate Affiliate Conversion Webhook**, submit a confirmed booking commission, and watch **Conversions**, **Commission USD**, and **RPM** update live.
-   - Create a Price Drop Alert for `CAI-DXB` (`2027-01-14`) at `<= USD 210` and click **Run Price Alert Check Now** to watch it evaluate against the live `$193.42` USD warehouse fare and increment `trigger_count`.
+   Matching alerts are posted to the Slack or Telegram channel configured in `.env`. On the public demo the page states that alerts are not saved.
+5. *(Optional, API only)* Show affiliate click attribution, which the dashboard no longer uses:
+
+   ```cmd
+   curl -i "http://localhost:8000/api/v1/redirect/book?route_id=CAI-DXB&departure_date=YYYY-MM-DD&partner=aviasales&quoted_price=193.42&quoted_currency=USD"
+   curl http://localhost:8000/api/v1/affiliate/stats
+   ```
 
 ---
 
 ## Step 4 — Production ML Pipeline & Honest Cold-Start Guardrails (3 Minutes)
 
-1. Switch to **Streamlit → ML Registry & Forecasts**.
+1. Open the model scorecard from the API (the dashboard has no ML tab):
+
+   ```cmd
+   curl http://localhost:8000/api/v1/models/status
+   ```
+
 2. Highlight the engineering separation between **live warehouse readiness** and **synthetic backtesting**:
    - **Live Warehouse Gate:** `cold_start_insufficient_history` (`observation_days: 1`, `0` promoted routes) — proves the system refuses to overfit or serve fake live ML predictions without longitudinal history.
    - **3-Year Synthetic Prototype (12 Cairo routes, 15,249 validation rows):** Leakage-free expanding-window backtest (`observed_date + 14d < validation_start`) achieving **ROC-AUC `0.8231`**, **Precision `85.2%`**, **Brier `0.0691` vs. `0.0837` baseline**, and **P50 MAE `$17.02` vs. `$26.25` baseline**.
 3. Run the FastAPI ML decision endpoint live in terminal to show classifier + quantile band consistency:
 
    ```cmd
-   curl "http://localhost:8000/api/v1/routes/CAI-DXB/ml-decision?departure_date=2027-01-14&allow_synthetic_prototype=true"
+   curl "http://localhost:8000/api/v1/routes/CAI-DXB/ml-decision?departure_date=YYYY-MM-DD&allow_synthetic_prototype=true"
    ```
 
 ---
