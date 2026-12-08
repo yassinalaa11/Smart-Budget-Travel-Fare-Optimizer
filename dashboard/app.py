@@ -616,8 +616,13 @@ with alerts_tab:
         with st.form("create_alert_form"):
             a_dep = st.date_input("Travel date", value=date.today() + timedelta(days=30), min_value=date.today())
             a_target = st.number_input("Alert me at or below (USD)", min_value=10.0, max_value=5000.0, value=200.0, step=5.0)
-            a_channel = st.selectbox("Send it to", list(CHANNELS))
-            st.caption("Alerts go to the Slack or Telegram channel set up for this SmartFare installation.")
+            # The hosted preview only offers Slack once a Slack webhook is configured in its secrets.
+            channel_options = list(CHANNELS)
+            if DEMO_MODE and not _setting("SLACK_WEBHOOK_URL"):
+                channel_options = ["Telegram"]
+            a_channel = st.selectbox("Send it to", channel_options)
+            where = "Slack or Telegram channel" if len(channel_options) > 1 else "Telegram chat"
+            st.caption(f"Alerts go to the {where} set up for this SmartFare installation.")
             if st.form_submit_button("Create alert", width="stretch"):
                 resp = api_send(
                     "POST", "/api/v1/alerts",
