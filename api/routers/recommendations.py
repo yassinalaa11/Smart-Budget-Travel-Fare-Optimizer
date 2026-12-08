@@ -85,7 +85,10 @@ async def get_recommendation(
             allow_synthetic_prototype=False,
         )
 
-    if ml_pred is not None:
+    if days_to_departure < 0:
+        signal = "NEUTRAL"
+        reason = "This departure date has already passed, so there is nothing left to book."
+    elif ml_pred is not None:
         model_stage = ml_pred["model_stage"]
         drop_prob = ml_pred["drop_probability"]
         p10 = ml_pred["expected_min_price_p10"]

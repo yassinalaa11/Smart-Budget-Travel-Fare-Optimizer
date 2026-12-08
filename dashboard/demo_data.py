@@ -27,7 +27,9 @@ ROUTES = {
     "CAI-BOM": ("BOM", "Mumbai", 21000),
 }
 EGP_PER_USD = 49.0
-TODAY = date(2026, 12, 4)
+TODAY = date.today()
+# Sample trips start a few weeks after today, so the preview never offers dates that have passed.
+FIRST_DEPARTURE = TODAY + timedelta(days=22)
 
 
 def _rng(*parts) -> random.Random:
@@ -49,7 +51,7 @@ def _routes() -> list[dict]:
 
 
 def _departures(route_id: str) -> list[dict]:
-    first = date(2026, 12, 26)
+    first = FIRST_DEPARTURE
     items = []
     for offset in (0, 7, 14, 21):
         dep = first + timedelta(days=offset)
@@ -65,7 +67,7 @@ def _recommendation(route_id: str, query: dict) -> dict:
     median = base
     rank = min(max((current - base * 0.7) / (base * 0.6), 0.02), 0.98)
     signal = "BOOK_NOW" if rank < 0.4 else "WAIT" if rank > 0.65 else "NEUTRAL"
-    dep = date.fromisoformat(query.get("departure_date", "2026-12-26"))
+    dep = date.fromisoformat(query.get("departure_date", FIRST_DEPARTURE.isoformat()))
     reasons = {
         "BOOK_NOW": "The current fare is in the lower part of what this route usually costs.",
         "WAIT": "The current fare is above the typical price and a drop is likely.",
@@ -166,7 +168,7 @@ def _serpapi_flights() -> list[dict]:
     for rid, (iata, city, base) in ROUTES.items():
         for i in range(12):
             rng = _rng(rid, i)
-            dep = date(2026, 12, 26) + timedelta(days=i)
+            dep = FIRST_DEPARTURE + timedelta(days=i)
             price = round(base * rng.uniform(0.85, 1.3))
             rows.append({
                 "observed_date": TODAY.isoformat(),
@@ -199,8 +201,8 @@ def _serpapi_hotels() -> list[dict]:
                 "hotel_class": rng.choice([2.0, 3.0, 4.0, 5.0]),
                 "rating": round(rng.uniform(3.6, 4.9), 1),
                 "reviews": rng.randint(80, 4200),
-                "check_in": "2026-12-26",
-                "check_out": "2026-12-29",
+                "check_in": FIRST_DEPARTURE.isoformat(),
+                "check_out": (FIRST_DEPARTURE + timedelta(days=3)).isoformat(),
                 "nightly_price": nightly,
                 "price_per_night_egp": nightly,
                 "total_price_egp": nightly * 3,
