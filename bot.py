@@ -4,9 +4,11 @@ from urllib.parse import urlencode
 from google import genai
 from google.genai import errors
 
-# --- config: fill these in (keep this file private, never upload it to GitHub) ---
-GEMINI_API_KEY = "AQ.Ab8RN6IDOaIBllBB6GuZVqXbBsi5DaKaopZxmxVtwteiwZKkYA"
-TG_TOKEN = "9173660395:AAGqo4e5dc4cg18acepyoMCDSehiTpuztlI"
+# --- config: secrets come from environment variables, never from this file ---
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+TG_TOKEN = os.environ.get("QA_BOT_TELEGRAM_TOKEN", "")
+if not GEMINI_API_KEY or not TG_TOKEN:
+    raise SystemExit("Set GEMINI_API_KEY and QA_BOT_TELEGRAM_TOKEN in the environment before starting the bot.")
 ALLOWED = set()  # empty = public, anyone can use the bot. Add Telegram IDs here to restrict it, e.g. {1364052985}
 RATE_LIMIT_SECONDS = 0.5  # minimum gap between one user's messages
 DAILY_LIMIT = 40  # max questions per user per day (protects your Gemini quota)

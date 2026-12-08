@@ -1,6 +1,8 @@
 # SmartFare
 
-SmartFare is a Docker-based travel-price analytics prototype. It includes a PostgreSQL warehouse, dbt transformations, Prefect ingestion flows, a FastAPI backend, and a Streamlit dashboard. The dashboard currently has five sections: trip planning, flight deals, hotel deals, price history, and price alerts. Its public demo can use sample data; it is not a live fare-search or booking service.
+SmartFare is a course project prototype that analyzes flight and hotel prices from Cairo to help travelers compare options and decide when to travel or book. It demonstrates data collection, ETL, a data warehouse, analytics, and a travel-planning dashboard; it is not a commercial product, and its public demo uses sample data, so it does not provide reliable live-price predictions.
+
+Technically, SmartFare is a Docker-based travel-price analytics prototype. It includes a PostgreSQL warehouse, dbt transformations, Prefect ingestion flows, a FastAPI backend, and a Streamlit dashboard. The dashboard currently has five sections: trip planning, flight deals, hotel deals, price history, and price alerts. Its public demo can use sample data; it is not a live fare-search or booking service.
 
 ## Architecture Overview
 
@@ -20,10 +22,11 @@ SmartFare is a Docker-based travel-price analytics prototype. It includes a Post
   - Leakage-free expanding-window backtesting (`observed_date + 14d < validation_start`) evaluating Brier score, ROC-AUC, Precision, P50 MAE, and **Simulated Traveler Regret ($)**.
   - Automatic per-route promotion gate (`>=5%` gain over statistical baseline) keeping the live warehouse safely in Phase 1 cold-start baseline until sufficient daily history accumulates.
   - Serialized `.joblib` artifacts and `scorecard.json` loaded by FastAPI at startup with hot-reload (`POST /api/v1/models/reload`).
-- **Product UI & Monetization (`api/`, `dashboard/`):**
-  - Interactive Plotly **Historical Booking Curve** (25th–75th percentile price cone) and **Total Trip Cost Heatmap** (Flight + Hotel USD matrix across stay lengths).
-  - Affiliate deep-link redirects (`GET /api/v1/redirect/book`) logging unique `sub_id` click events for Aviasales, Google Flights, and Skyscanner, plus conversion webhook attribution (`POST /api/v1/affiliate/conversions`) and live RPM tracking.
-  - End-to-end **Price Drop Alerts** (`POST /api/v1/alerts`, `POST /api/v1/alerts/check`) integrated into the daily Prefect flow.
+- **API & Dashboard (`api/`, `dashboard/`):**
+  - Interactive Plotly **Booking Curve** (25th–75th percentile price range by days before departure) and **Total Trip Cost Heatmap** (Flight + Hotel USD matrix across stay lengths).
+  - Direct search links from the dashboard to Aviasales, Google Flights, and Skyscanner for the selected route and dates.
+  - **Price Drop Alerts** (`POST /api/v1/alerts`, `POST /api/v1/alerts/check`) checked in the daily Prefect flow and posted to the installation's Slack or Telegram channel.
+  - API-only extras not shown in the dashboard: affiliate redirect logging with `sub_id` (`GET /api/v1/redirect/book`), conversion attribution (`POST /api/v1/affiliate/conversions`), and the ML model scorecard (`GET /api/v1/models/status`).
 
 ## Quick Start (Docker Compose)
 
@@ -69,17 +72,19 @@ SmartFare is a Docker-based travel-price analytics prototype. It includes a Post
 
 The current `dashboard/app.py` interface has five sections:
 
-1. **Plan your trip:** Select a destination and travel date; view the fare recommendation, booking-search links, cheapest sample/observed travel dates, and charts.
+1. **Plan your trip:** Select a destination and travel date; view the fare recommendation, booking-search links (Aviasales, Google Flights, Skyscanner), cheapest sample/observed travel dates, and charts.
 2. **Flight deals:** Compare available fares by travel date.
 3. **Hotel deals:** Browse hotel-price observations for the selected destination and stay dates.
 4. **Price history:** Review recorded fare observations for the selected route and travel dates.
-5. **Price alerts:** Create a price alert. In public demo mode, write actions are simulated and are not saved.
+5. **Price alerts:** Create and remove a target-price alert. Alerts go to the installation's Slack or Telegram channel. In public demo mode the page states that alerts are not saved.
+
+With the full stack running, **Plan your trip** also shows an estimated chance of a fare drop and a possible low price range; the public demo hides these because its values are sample numbers.
 
 The sample-data mode is marked in the interface. Sample values are illustrative and must not be presented as live market prices or validated predictions. Some views require the API and database to be running with matching data; the standalone public Streamlit demo does not include those services.
 
 ## Public Dashboard Demo (Streamlit Community Cloud)
 
-The Streamlit dashboard can be hosted as a **sample-data demonstration** without exposing a local computer or database. This mode uses deterministic illustrative responses from `dashboard/demo_data.py`; it does not fetch live prices or save alert/conversion changes.
+The Streamlit dashboard can be hosted as a **sample-data demonstration** without exposing a local computer or database. Live demo: <https://smartfare.streamlit.app/>. This mode uses deterministic illustrative responses from `dashboard/demo_data.py`; it does not fetch live prices, hides the fare-drop estimates, and does not save alerts.
 
 1. Push the SmartFare repository to GitHub, then open [Streamlit Community Cloud](https://share.streamlit.io/) and choose **Create app**.
 2. Select the SmartFare repository, the branch to publish, and `dashboard/app.py` as the app file.
@@ -91,7 +96,19 @@ The Streamlit dashboard can be hosted as a **sample-data demonstration** without
 
 4. Deploy. `dashboard/requirements.txt` contains the dashboard packages. The `.streamlit/secrets.toml` local secrets file is ignored by Git; enter deployment secrets in Streamlit's settings instead.
 
-The public demo does not host the FastAPI service, PostgreSQL warehouse, Prefect, or dbt. Consequently its sample figures are not live fares, booking redirects are disabled, and alert/conversion writes are disabled. To show live warehouse results, deploy the API and database separately, then configure the dashboard with a reachable API URL and secure credentials.
+The public demo does not host the FastAPI service, PostgreSQL warehouse, Prefect, or dbt. Consequently its sample figures are not live fares and alerts are not saved or sent. The flight search links still open the real search sites. To show live warehouse results, deploy the API and database separately, then configure the dashboard with a reachable API URL and secure credentials.
+
+## Telegram Q&A Bot (`bot.py`)
+
+An optional Telegram bot answers questions about the project's flight and hotel CSV data. It uses Gemini to turn a question into read-only DuckDB SQL over the files in `data/`, runs the query, and replies in plain language. Answers come from the snapshot and synthetic datasets, not live fares.
+
+```cmd
+set GEMINI_API_KEY=your-gemini-key
+set QA_BOT_TELEGRAM_TOKEN=your-bot-token
+python bot.py
+```
+
+Never put the keys in `bot.py` or commit them.
 
 ## API Endpoints
 
