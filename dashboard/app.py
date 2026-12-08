@@ -343,7 +343,6 @@ plane_icon = (
     "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' "
     "stroke-linejoin='round'><path d='M2.5 19.5 21 11 3 4l3.2 6.2L14 12l-7.8 1.8z'/></svg>"
 )
-demo_note = "<span class='sf-note'>Preview mode · prices on this page are sample data, not real fares</span>" if DEMO_MODE else ""
 with hero:
     html(
         f"""
@@ -351,7 +350,6 @@ with hero:
         <div class='sf-brand'>{plane_icon}SmartFare</div>
         <h1>Cairo to {escape(city)}</h1>
         <p>See what a trip to {escape(city)} costs, which dates are cheapest, and the best moment to book.</p>
-        {demo_note}
         </div>
         """
     )
