@@ -10,10 +10,10 @@ import plotly.graph_objects as go
 import streamlit as st
 
 try:
-    from dashboard.demo_data import demo_get
+    from dashboard.demo_data import EGP_PER_USD, demo_get
     from dashboard.scene import CITY_SCENE, apply_theme, set_scene
 except ImportError:
-    from demo_data import demo_get
+    from demo_data import EGP_PER_USD, demo_get
     from scene import CITY_SCENE, apply_theme, set_scene
 
 API_URL = os.getenv("SMARTFARE_API_URL", "http://localhost:8000").rstrip("/")
@@ -28,6 +28,40 @@ def _demo_mode_enabled() -> bool:
 
 
 DEMO_MODE = _demo_mode_enabled()
+
+
+def _setting(name: str) -> str:
+    """Read a setting from Streamlit secrets, falling back to an environment variable."""
+    try:
+        value = st.secrets.get(name, os.getenv(name, ""))
+    except Exception:
+        value = os.getenv(name, "")
+    return str(value or "").strip()
+
+
+def send_preview_alert(text: str, channel: str) -> list[str]:
+    """In preview mode, post an alert message to the Telegram chat or Slack webhook set in secrets.
+
+    Returns the names of the services that accepted the message (empty when none are set up).
+    """
+    sent = []
+    tg_token, tg_chat = _setting("TELEGRAM_BOT_TOKEN"), _setting("TELEGRAM_CHAT_ID")
+    slack_url = _setting("SLACK_WEBHOOK_URL")
+    if channel in {"telegram", "all"} and tg_token and tg_chat:
+        try:
+            resp = httpx.post(f"https://api.telegram.org/bot{tg_token}/sendMessage",
+                              json={"chat_id": tg_chat, "text": text}, timeout=10.0)
+            if resp.is_success:
+                sent.append("Telegram")
+        except httpx.HTTPError:
+            pass
+    if channel in {"slack", "all"} and slack_url:
+        try:
+            if httpx.post(slack_url, json={"text": text}, timeout=10.0).is_success:
+                sent.append("Slack")
+        except httpx.HTTPError:
+            pass
+    return sent
 
 CITY_NAMES = {
     "LHR": "London", "KWI": "Kuwait City", "CDG": "Paris", "FRA": "Frankfurt", "FCO": "Rome", "IST": "Istanbul", "ATH": "Athens",
@@ -577,7 +611,7 @@ with alerts_tab:
     try:
         heading(f"Tell me when a flight to {city} gets cheaper", "We'll post a message when the fare reaches your target.")
         if DEMO_MODE:
-            st.info("Preview mode: alerts you create here are kept for this visit only and no messages are sent. "
+            st.info("Preview mode: alerts you create here are kept for this visit only and use sample fares. "
                     "With the API and database, they are saved and checked after every daily price update.")
         with st.form("create_alert_form"):
             a_dep = st.date_input("Travel date", value=date.today() + timedelta(days=30), min_value=date.today())
@@ -594,7 +628,23 @@ with alerts_tab:
                 resp.raise_for_status()
                 when = f"Cairo to {city} on {nice_date(a_dep.isoformat())} drops to ${a_target:,.0f} or less"
                 if DEMO_MODE:
-                    st.success(f"Alert added. In the full app we'd message you when {when}.")
+                    # Sample fare for that date, converted to USD, so the message can say where it stands.
+                    sample = demo_get(f"/api/v1/routes/{route_id}/recommendation?departure_date={a_dep.isoformat()}")
+                    fare_usd = float(sample["current_price"]) / EGP_PER_USD
+                    status = (
+                        f"Good news: the sample fare is already ${fare_usd:,.0f}, at or below your target."
+                        if fare_usd <= a_target else
+                        f"The sample fare is ${fare_usd:,.0f} now, above your target."
+                    )
+                    sent = send_preview_alert(
+                        f"✈️ SmartFare price alert\nCairo to {city}, {nice_date(a_dep.isoformat())}\n"
+                        f"Target: ${a_target:,.0f} or less\n{status}",
+                        CHANNELS[a_channel],
+                    )
+                    if sent:
+                        st.success(f"Alert added and a message was sent to {' and '.join(sent)}. {status}")
+                    else:
+                        st.success(f"Alert added. In the full app we'd message you when {when}.")
                 else:
                     st.success(f"Done. We'll tell you if {when}.")
 
