@@ -98,6 +98,18 @@ The Streamlit dashboard can be hosted as a **sample-data demonstration** without
 
 The public demo does not host the FastAPI service, PostgreSQL warehouse, Prefect, or dbt. Consequently its sample figures are not live fares and alerts are not saved or sent. The flight search links still open the real search sites. To show live warehouse results, deploy the API and database separately, then configure the dashboard with a reachable API URL and secure credentials.
 
+## Telegram Q&A Bot (`bot.py`)
+
+An optional Telegram bot answers questions about the project's flight and hotel CSV data. It uses Gemini to turn a question into read-only DuckDB SQL over the files in `data/`, runs the query, and replies in plain language. Answers come from the snapshot and synthetic datasets, not live fares.
+
+```cmd
+set GEMINI_API_KEY=your-gemini-key
+set QA_BOT_TELEGRAM_TOKEN=your-bot-token
+python bot.py
+```
+
+Never put the keys in `bot.py` or commit them.
+
 ## API Endpoints
 
 Interactive schema documentation is available at <http://localhost:8000/docs>:
