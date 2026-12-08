@@ -1,118 +1,223 @@
-# SmartFare
+<p align="center">
+  <img src="assets/smartfare-poster.png" alt="SmartFare project poster: Medallion data warehouse, ML forecasting, price alerts and affiliate tracking pipeline" width="900">
+</p>
 
-SmartFare is a course project prototype that analyzes flight and hotel prices from Cairo to help travelers compare options and decide when to travel or book. It demonstrates data collection, ETL, a data warehouse, analytics, and a travel-planning dashboard; it is not a commercial product, and its public demo uses sample data, so it does not provide reliable live-price predictions.
+# SmartFare — Smart Budget Travel & Fare Optimizer
 
-Technically, SmartFare is a Docker-based travel-price analytics prototype. It includes a PostgreSQL warehouse, dbt transformations, Prefect ingestion flows, a FastAPI backend, and a Streamlit dashboard. The dashboard currently has five sections: trip planning, flight deals, hotel deals, price history, and price alerts. Its public demo can use sample data; it is not a live fare-search or booking service.
+## Live Demo
 
-## Architecture Overview
+**<https://smartfare.streamlit.app>**
 
-- **Automated Ingestion & Resilience (`ingestion/`):**
-  - Flight collectors supporting `mock`, `amadeus`, and `travelpayouts`.
-  - Hotel collectors supporting `mock`, `serpapi` (Google Hotels), and `amadeus` (v3 Hotel Offers).
-  - Daily USD-base exchange rate ingestion (`open.er-api.com`) into `public.fx_rates`.
-  - Shared exponential backoff with jitter (`ingestion/http_retry.py`) on HTTP `429`, `5xx`, and network timeouts.
-  - Automated monthly partition maintenance (`ingestion/partitions.py`) on `raw.api_responses`.
-  - Slack webhook and Telegram bot alerting (`ingestion/alerts.py`) for pipeline failures and price-drop triggers (`ingestion/alert_checker.py`).
-- **Bronze → Silver → Gold Warehouse (`transform/`):**
-  - **Bronze:** `raw.api_responses` (monthly range-partitioned), `public.ingestion_request_log`, `public.fx_rates`, `public.click_events`, `public.price_alerts`.
-  - **Silver:** `stg_flight_responses`, `stg_hotel_price_observations`, `stg_fx_rates`, `int_deduplicated_flights` (exact + codeshare itinerary deduplication), and `int_flight_price_quality` (USD-normalized anomaly & spike flagging).
-  - **Gold:** `dim_date` (Egypt/destination holidays, school breaks, days-to-holiday), `dim_route`, `dim_hotel`, incremental `fct_flight_price_observations`, incremental `fct_hotel_price_observations`, `quarantined_observations`, `ml_features_flight_pricing`, and `ops_ingestion_completeness` (95% route coverage SLA).
-- **Decision-Focused ML & Model Registry (`ml/`):**
-  - Binary classifier (`y_will_drop`: probability of a >=7% fare drop in the next 14 days) and `p10` / `p50` / `p90` quantile regressors (`HistGradientBoosting`), plus flight and hotel lead-time curve models.
-  - Leakage-free expanding-window backtesting (`observed_date + 14d < validation_start`) evaluating Brier score, ROC-AUC, Precision, P50 MAE, and **Simulated Traveler Regret ($)**.
-  - Automatic per-route promotion gate (`>=5%` gain over statistical baseline) keeping the live warehouse safely in Phase 1 cold-start baseline until sufficient daily history accumulates.
-  - Serialized `.joblib` artifacts and `scorecard.json` loaded by FastAPI at startup with hot-reload (`POST /api/v1/models/reload`).
-- **API & Dashboard (`api/`, `dashboard/`):**
-  - Interactive Plotly **Booking Curve** (25th–75th percentile price range by days before departure) and **Total Trip Cost Heatmap** (Flight + Hotel USD matrix across stay lengths).
-  - Direct search links from the dashboard to Aviasales, Google Flights, and Skyscanner for the selected route and dates.
-  - **Price Drop Alerts** (`POST /api/v1/alerts`, `POST /api/v1/alerts/check`) checked in the daily Prefect flow and posted to the installation's Slack or Telegram channel.
-  - API-only extras not shown in the dashboard: affiliate redirect logging with `sub_id` (`GET /api/v1/redirect/book`), conversion attribution (`POST /api/v1/affiliate/conversions`), and the ML model scorecard (`GET /api/v1/models/status`).
+> Note: The public demo runs the Streamlit dashboard on **sample data**. It does not fetch live prices, hides the fare-drop estimates and does not save alerts. The full pipeline runs locally with Docker Compose.
 
-## Quick Start (Docker Compose)
+**SmartFare** analyzes flight and hotel prices from **Cairo** to popular international destinations and helps travelers decide **where to go, when to travel and when to book**. Behind the dashboard sits a complete data-engineering pipeline: automated ingestion with Prefect, a **Bronze → Silver → Gold** PostgreSQL warehouse built with dbt, ML fare-drop forecasting with a model registry, a FastAPI service and a five-tab Streamlit app.
 
-1. Copy `.env.example` to `.env` and set a strong local `POSTGRES_PASSWORD`.
-2. Start the full stack:
+The project was built by **Team 1** for the **DEPI (Digital Egypt Pioneers Initiative) Data Engineering track**, group **ALX5_AIS5_S3**. It is a course project prototype, not a commercial fare-search or booking service.
 
-   ```cmd
-   docker compose up --build -d
-   ```
+---
 
-3. If upgrading an existing PostgreSQL volume, apply migrations `003` and `004`:
+## At a glance
 
-   ```cmd
-   docker compose exec -T postgres psql -U smartfare -d smartfare < db\migrations\003_fx_rates.sql
-   docker compose exec -T postgres psql -U smartfare -d smartfare < db\migrations\004_click_events_and_alerts.sql
-   ```
+| Item | Value |
+| --- | --- |
+| Origin | Cairo (CAI) |
+| Routes | 15 seeded Cairo routes (London, Paris, Frankfurt, Rome, Istanbul, Athens, Dubai, Doha, Abu Dhabi, Jeddah, Riyadh, Amman, New York, Toronto, Mumbai) |
+| Real snapshots | SerpApi Google Flights + Google Hotels for 12 destinations (~475 flight rows, ~240 hotel rows) |
+| Historical data | 3-year synthetic series, ~89.9K flight rows + ~89.9K hotel rows (flagged `is_synthetic`) |
+| Warehouse | PostgreSQL Medallion: partitioned Bronze raw JSON, dbt Silver dedup & QA, dbt Gold star schema |
+| ML | Fare-drop classifier + p10/p50/p90 quantile regressors, leakage-free backtest, per-route promotion gate |
+| Orchestration | Prefect: daily ingest (02:00 UTC) and weekly training (Sunday 04:00 UTC) |
+| API | FastAPI with recommendation, booking-curve, heatmap, alerts and affiliate endpoints |
+| Dashboard | Streamlit, 5 tabs: Plan your trip, Flight deals, Hotel deals, Price history, Price alerts |
+| Alerts | Slack webhook and Telegram bot for pipeline failures and price drops |
+| Stack | 5 Docker services: `postgres`, `prefect`, `api`, `ingestion-runner`, `streamlit` |
+| Quality | dbt tests, pytest suite, Ruff, GitHub Actions CI |
 
-4. Populate FX rates, SerpApi snapshots, and build/test the dbt warehouse:
+> **No API keys are needed for the demo.** Every collector has a `mock` mode, so the full stack runs end to end without any provider credentials.
 
-   ```cmd
-   docker compose exec ingestion-runner python -m ingestion.partitions
-   docker compose exec ingestion-runner python -m ingestion.fx_rates
-   docker compose exec ingestion-runner python -m ingestion.import_serpapi_snapshots /app/data/cai_international_flights.csv /app/data/destination_hotels.csv
-   docker compose exec api dbt run --full-refresh --project-dir /app/transform --profiles-dir /app/transform
-   docker compose exec api dbt test --project-dir /app/transform --profiles-dir /app/transform
-   ```
+---
 
-5. *(Optional)* Generate the 3-year synthetic historical datasets from the SerpApi baselines (`scripts/build_historical_flights.py` and `scripts/build_historical_hotels.py`), train the ML registry inside Docker, and reload FastAPI:
+## How it works
 
-   ```cmd
-   python scripts\build_historical_flights.py --baseline data\cai_international_flights.csv --out data\historical_flights_3yrs.csv --rows-per-year 30000
-   python scripts\build_historical_hotels.py --baseline data\destination_hotels.csv --out data\historical_hotels_3yrs.csv --rows-per-year 30000
-   docker compose exec ingestion-runner python -m ml.train
-   curl -X POST http://localhost:8000/api/v1/models/reload
-   ```
-
-6. Open the services:
-   - **Streamlit Dashboard:** <http://localhost:8501>
-   - **FastAPI OpenAPI Docs:** <http://localhost:8000/docs>
-   - **Prefect UI:** <http://localhost:4200>
-
-## Dashboard Sections
-
-The current `dashboard/app.py` interface has five sections:
-
-1. **Plan your trip:** Select a destination and travel date; view the fare recommendation, booking-search links (Aviasales, Google Flights, Skyscanner), cheapest sample/observed travel dates, and charts.
-2. **Flight deals:** Compare available fares by travel date.
-3. **Hotel deals:** Browse hotel-price observations for the selected destination and stay dates.
-4. **Price history:** Review recorded fare observations for the selected route and travel dates.
-5. **Price alerts:** Create and remove a target-price alert. Alerts go to the installation's Slack or Telegram channel. In public demo mode the page states that alerts are not saved.
-
-With the full stack running, **Plan your trip** also shows an estimated chance of a fare drop and a possible low price range; the public demo hides these because its values are sample numbers.
-
-The sample-data mode is marked in the interface. Sample values are illustrative and must not be presented as live market prices or validated predictions. Some views require the API and database to be running with matching data; the standalone public Streamlit demo does not include those services.
-
-## Public Dashboard Demo (Streamlit Community Cloud)
-
-The Streamlit dashboard can be hosted as a **sample-data demonstration** without exposing a local computer or database. Live demo: <https://smartfare.streamlit.app/>. This mode uses deterministic illustrative responses from `dashboard/demo_data.py`; it does not fetch live prices, hides the fare-drop estimates, and does not save alerts.
-
-1. Push the SmartFare repository to GitHub, then open [Streamlit Community Cloud](https://share.streamlit.io/) and choose **Create app**.
-2. Select the SmartFare repository, the branch to publish, and `dashboard/app.py` as the app file.
-3. In **Advanced settings → Secrets**, add:
-
-   ```toml
-   SMARTFARE_DEMO = "1"
-   ```
-
-4. Deploy. `dashboard/requirements.txt` contains the dashboard packages. The `.streamlit/secrets.toml` local secrets file is ignored by Git; enter deployment secrets in Streamlit's settings instead.
-
-The public demo does not host the FastAPI service, PostgreSQL warehouse, Prefect, or dbt. Consequently its sample figures are not live fares and alerts are not saved or sent. The flight search links still open the real search sites. To show live warehouse results, deploy the API and database separately, then configure the dashboard with a reachable API URL and secure credentials.
-
-## Telegram Q&A Bot (`bot.py`)
-
-An optional Telegram bot answers questions about the project's flight and hotel CSV data. It uses Gemini to turn a question into read-only DuckDB SQL over the files in `data/`, runs the query, and replies in plain language. Answers come from the snapshot and synthetic datasets, not live fares.
-
-```cmd
-set GEMINI_API_KEY=your-gemini-key
-set QA_BOT_TELEGRAM_TOKEN=your-bot-token
-python bot.py
+```mermaid
+flowchart LR
+    A[Sources<br/>Amadeus · Travelpayouts<br/>SerpApi · CSVs] --> B[Collectors<br/>Python + FX rates]
+    B --> C[Bronze<br/>raw JSON, partitioned]
+    C --> D[dbt Silver<br/>dedup & QA]
+    D --> E[dbt Gold<br/>star schema]
+    E --> F[FastAPI<br/>ML & alerts]
+    F --> G[Streamlit<br/>5-tab UI]
+    P[Prefect flows] -.schedules.-> B
+    P -.-> D
+    F -.price drops / failures.-> S[Slack / Telegram]
 ```
 
-Never put the keys in `bot.py` or commit them.
+1. **Ingest.** Prefect runs the flight and hotel collectors (`mock`, `amadeus`, `travelpayouts`, `serpapi`) and pulls daily USD exchange rates. HTTP calls retry with exponential backoff and jitter on `429`, `5xx` and timeouts.
+2. **Store (Bronze).** Every raw API response lands in `raw.api_responses`, range-partitioned by month for a full audit trail.
+3. **Clean (Silver).** dbt deduplicates itineraries (exact and codeshare), normalizes prices to USD and flags anomalies and price spikes.
+4. **Model (Gold).** A star schema with `dim_date`, `dim_route`, `dim_hotel`, `fct_flight_price_observations` and `fct_hotel_price_observations`, plus `ml_features_flight_pricing`, `quarantined_observations` and `ops_ingestion_completeness` (95% route-coverage SLA).
+5. **Predict.** Models estimate the chance of a ≥7% fare drop in the next 14 days and a p10/p50/p90 price range. A model only replaces the statistical baseline on a route once it beats it by at least 5% in backtesting.
+6. **Serve.** FastAPI exposes recommendations (**BOOK_NOW / WAIT / NEUTRAL**), booking curves, trip-cost heatmaps and alerts; the Streamlit dashboard presents them to the traveler.
 
-## API Endpoints
+---
 
-Interactive schema documentation is available at <http://localhost:8000/docs>:
+## Dashboard
+
+| Tab | What it shows |
+| --- | --- |
+| **Plan your trip** | Pick a destination and dates; get a booking recommendation, the cheapest travel dates, a booking curve, a flight + hotel cost heatmap and direct search links to Aviasales, Google Flights and Skyscanner |
+| **Flight deals** | Compare available fares by travel date |
+| **Hotel deals** | Browse hotel prices for the selected destination and stay dates |
+| **Price history** | Review recorded fare observations for a route over time |
+| **Price alerts** | Set a target price and get notified on Slack or Telegram when the fare drops below it |
+
+With the full stack running, **Plan your trip** also shows the estimated chance of a fare drop and a likely low-price range. The public demo hides these, because its values are sample numbers.
+
+---
+
+## Quick start
+
+### 1. Requirements
+
+- **Docker** and **Docker Compose**
+- Python **3.12+** (only for the optional scripts and local tests)
+- Internet access for the FX rates and, optionally, live provider APIs
+
+### 2. Configure
+
+```bash
+git clone https://github.com/yassinalaa11/Smart-Budget-Travel-Fare-Optimizer.git
+cd Smart-Budget-Travel-Fare-Optimizer
+cp .env.example .env        # Windows: copy .env.example .env
+```
+
+Edit `.env` and set a strong `POSTGRES_PASSWORD`. Leave the providers on `mock`, or add keys to collect live prices:
+
+```dotenv
+SMARTFARE_PROVIDER=mock            # mock | travelpayouts | amadeus
+SMARTFARE_HOTEL_PROVIDER=mock      # mock | serpapi | amadeus
+AMADEUS_CLIENT_ID=
+AMADEUS_CLIENT_SECRET=
+TRAVELPAYOUTS_TOKEN=
+SERPAPI_API_KEY=
+```
+
+**Never commit `.env`.**
+
+### 3. Run
+
+```bash
+docker compose up --build -d
+```
+
+### 4. Load data and build the warehouse
+
+```bash
+docker compose exec ingestion-runner python -m ingestion.partitions
+docker compose exec ingestion-runner python -m ingestion.fx_rates
+docker compose exec ingestion-runner python -m ingestion.import_serpapi_snapshots /app/data/cai_international_flights.csv /app/data/destination_hotels.csv
+docker compose exec api dbt run --full-refresh --project-dir /app/transform --profiles-dir /app/transform
+docker compose exec api dbt test --project-dir /app/transform --profiles-dir /app/transform
+```
+
+If you are upgrading an existing PostgreSQL volume, apply migrations `003` and `004` first:
+
+```bash
+docker compose exec -T postgres psql -U smartfare -d smartfare < db/migrations/003_fx_rates.sql
+docker compose exec -T postgres psql -U smartfare -d smartfare < db/migrations/004_click_events_and_alerts.sql
+```
+
+### 5. Train the models (optional)
+
+```bash
+python scripts/build_historical_flights.py --baseline data/cai_international_flights.csv --out data/historical_flights_3yrs.csv --rows-per-year 30000
+python scripts/build_historical_hotels.py --baseline data/destination_hotels.csv --out data/historical_hotels_3yrs.csv --rows-per-year 30000
+docker compose exec ingestion-runner python -m ml.train
+curl -X POST http://localhost:8000/api/v1/models/reload
+```
+
+### 6. Open
+
+| Service | URL |
+| --- | --- |
+| Streamlit dashboard | <http://localhost:8501> |
+| FastAPI docs (Swagger) | <http://localhost:8000/docs> |
+| Prefect UI | <http://localhost:4200> |
+
+### 7. Test
+
+```bash
+docker compose exec api pip install pytest pytest-asyncio ruff
+docker compose exec api ruff check api dashboard ingestion ml tests
+docker compose exec api pytest -v
+```
+
+A step-by-step presentation script is in [`INSTRUCTOR_DEMO.md`](INSTRUCTOR_DEMO.md).
+
+---
+
+## Project structure
+
+```text
+Smart-Budget-Travel-Fare-Optimizer/
+├─ ingestion/               collectors, FX rates, retries, partitions, alerts
+│  ├─ clients/              mock, amadeus, travelpayouts, hotels (SerpApi)
+│  └─ flows/                Prefect flows: daily_ingest, train_models
+├─ db/
+│  ├─ migrations/           raw schema, dimensions, FX rates, clicks & alerts
+│  └─ seed/                 routes, hotels and calendar seed data
+├─ transform/               dbt project
+│  └─ models/
+│     ├─ staging/           Silver: stg_* models
+│     ├─ intermediate/      Silver: dedup and price-quality checks
+│     └─ marts/             Gold: star schema, ML features, ops metrics
+├─ ml/                      features, training, backtesting, model registry
+├─ api/                     FastAPI app
+│  └─ routers/              predictions, recommendations, analytics, alerts, affiliate
+├─ dashboard/               Streamlit app, theme and sample-data demo mode
+├─ scripts/                 3-year historical dataset builders
+├─ data/                    SerpApi snapshots and synthetic datasets
+├─ notebooks/               SerpApi live snapshot collection
+├─ tests/                   ingestion, API and ML tests
+├─ .github/workflows/       CI: Ruff, pytest, dbt parse
+├─ bot.py                   optional Telegram Q&A bot (Gemini + DuckDB)
+├─ docker-compose.yml
+├─ Dockerfile
+├─ pyproject.toml
+├─ WAREHOUSE_DESIGN.md      schema details
+├─ INSTRUCTOR_DEMO.md       live demo walkthrough
+└─ README.md
+```
+
+The project documents (Requirements Gathering, Literature Review, Project Planning & Management) are the PDFs in the repository root.
+
+---
+
+## Data
+
+| File | Contents |
+| --- | --- |
+| `data/cai_international_flights.csv` | Real SerpApi Google Flights snapshot from Cairo |
+| `data/destination_hotels.csv` | Real SerpApi Google Hotels snapshot for the same destinations |
+| `data/historical_flights_3yrs.csv` | 3-year synthetic flight series built from the snapshot baseline |
+| `data/historical_hotels_3yrs.csv` | 3-year synthetic hotel series built from the snapshot baseline |
+| `data/synthetic_*` | Calibrated synthetic data for engineering and backtesting |
+
+Data quality rules enforced in the warehouse:
+
+- every price is normalized to USD with the daily FX rate;
+- duplicate and codeshare itineraries are removed;
+- anomalous prices and spikes are flagged and moved to `quarantined_observations`;
+- dbt tests must pass before the Gold layer is used;
+- synthetic rows are flagged and never presented as live market prices.
+
+More detail: [`WAREHOUSE_DESIGN.md`](WAREHOUSE_DESIGN.md).
+
+---
+
+## API
+
+Full interactive docs at <http://localhost:8000/docs>.
 
 | Endpoint | Description |
 | :--- | :--- |
@@ -120,39 +225,108 @@ Interactive schema documentation is available at <http://localhost:8000/docs>:
 | `GET /api/v1/routes` | Tracked routes with price observations |
 | `GET /api/v1/routes/{route_id}/departures` | Available departure/return date pairs |
 | `GET /api/v1/routes/{route_id}/price-history` | Observed min and median fare time series |
-| `GET /api/v1/routes/{route_id}/recommendation` | Phase 1 statistical or promoted ML **BOOK_NOW / WAIT / NEUTRAL** decision |
-| `GET /api/v1/routes/{route_id}/cheapest-windows` | USD-normalized Flight + Hotel travel window rankings |
-| `GET /api/v1/routes/{route_id}/booking-curve` | 25th–75th percentile booking curve by lead days |
-| `GET /api/v1/routes/{route_id}/trip-heatmap` | Combined Flight + Hotel USD matrix across stay lengths |
-| `GET /api/v1/routes/{route_id}/ml-decision` | Direct classifier & quantile regressor decision output |
-| `GET /api/v1/models/status` & `POST /api/v1/models/reload` | Inspect scorecards and hot-reload `.joblib` artifacts |
-| `GET /api/v1/predict/flight` & `/predict/hotel` | FastAPI lead-time curve predictions |
-| `GET /api/v1/redirect/book` | Log `sub_id` click event and `302` redirect to booking partner |
-| `POST /api/v1/affiliate/conversions` & `GET /api/v1/affiliate/stats` | Attribute affiliate commission by `sub_id` and compute RPM |
-| `POST /api/v1/alerts`, `GET /api/v1/alerts`, `DELETE /api/v1/alerts/{id}`, `POST /api/v1/alerts/check` | Manage and evaluate target-price alerts |
-| `GET /api/v1/serpapi/flights` & `/serpapi/hotels` | SerpApi snapshot marts |
+| `GET /api/v1/routes/{route_id}/recommendation` | **BOOK_NOW / WAIT / NEUTRAL** decision (baseline or promoted ML) |
+| `GET /api/v1/routes/{route_id}/cheapest-windows` | Flight + hotel travel windows ranked by total USD cost |
+| `GET /api/v1/routes/{route_id}/booking-curve` | 25th–75th percentile price by days before departure |
+| `GET /api/v1/routes/{route_id}/trip-heatmap` | Flight + hotel cost matrix across stay lengths |
+| `GET /api/v1/routes/{route_id}/ml-decision` | Raw classifier and quantile regressor output |
+| `GET /api/v1/models/status` · `POST /api/v1/models/reload` | Model scorecards and hot reload |
+| `GET /api/v1/predict/flight` · `/predict/hotel` | Lead-time curve predictions |
+| `POST /api/v1/alerts` · `GET` · `DELETE /{id}` · `POST /check` | Manage and evaluate price alerts |
+| `GET /api/v1/redirect/book` | Log a `sub_id` click and redirect to the booking partner |
+| `POST /api/v1/affiliate/conversions` · `GET /api/v1/affiliate/stats` | Affiliate attribution and RPM |
+| `GET /api/v1/serpapi/flights` · `/serpapi/hotels` | SerpApi snapshot marts |
 
-## Prefect Orchestration
+---
 
-- **`smartfare-daily-ingest` (02:00 UTC daily):** `maintain-raw-partitions` → `ingest-daily-fx-rates` → `collect-flight-prices` → `collect-hotel-prices` → `dbt run` → `dbt test` → `check-price-drop-alerts`, with Slack/Telegram failure alerts.
-- **`smartfare-weekly-train` (04:00 UTC Sunday):** Trains warehouse & prototype ML bundles, writes `scorecard.json`, and calls `POST /api/v1/models/reload`.
+## Machine learning
 
-## Testing & CI
+- **Classifier** `y_will_drop`: probability of a ≥7% fare drop within 14 days.
+- **Quantile regressors** (`HistGradientBoosting`): p10 / p50 / p90 future price.
+- **Lead-time curves** for flights and hotels.
+- **Leakage-free backtest**: expanding window with `observed_date + 14d < validation_start`, scored on Brier score, ROC-AUC, precision, P50 MAE and **simulated traveler regret ($)**.
+- **Promotion gate**: a route switches from the statistical baseline to ML only after a ≥5% improvement. Until real daily history builds up, the live warehouse stays on the baseline.
+- Artifacts are saved as `.joblib` with a `scorecard.json` and loaded by FastAPI at startup.
 
-Run the automated test suite and linter inside Docker or locally:
+---
 
-```cmd
-docker compose exec api pip install pytest pytest-asyncio ruff
-docker compose exec api ruff check api dashboard ingestion ml tests
-docker compose exec api pytest -v
+## Tools used
+
+| Layer | Tools |
+| --- | --- |
+| Data sources | Amadeus, Travelpayouts, SerpApi (Google Flights / Hotels), open.er-api.com FX |
+| Ingestion | Python, httpx, Prefect 2 |
+| Storage | PostgreSQL (monthly range partitions) |
+| Transformation | dbt-core, dbt-postgres |
+| ML | scikit-learn, pandas, NumPy, joblib |
+| Backend | FastAPI, Uvicorn, Pydantic, asyncpg |
+| Frontend | Streamlit, Plotly |
+| Alerts | Slack webhooks, Telegram Bot API |
+| Q&A bot | Gemini + DuckDB (optional `bot.py`) |
+| Testing & CI | pytest, Ruff, dbt tests, GitHub Actions |
+| Deployment | Docker, Docker Compose, Streamlit Community Cloud |
+
+---
+
+## Optional: Telegram Q&A bot
+
+`bot.py` answers plain-language questions about the project's flight and hotel CSVs. Gemini turns the question into read-only DuckDB SQL, the bot runs it and replies with the answer. Answers come from the snapshot and synthetic datasets, not live fares.
+
+```bash
+export GEMINI_API_KEY=your-gemini-key
+export QA_BOT_TELEGRAM_TOKEN=your-bot-token
+python bot.py
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `ruff check`, `pytest -v`, and `dbt parse` automatically on every push and pull request.
+---
 
-## Data Provenance & Safety
+## Deploying the public demo
 
-- Mock and 3-year synthetic datasets (`data/historical_flights_3yrs.csv`, `data/historical_hotels_3yrs.csv`, `data/synthetic_*`) are strictly for engineering, backtesting, and demonstration—never present them as live market forecasts.
-- Live warehouse ML promotion remains gated until real daily provider history passes walk-forward out-of-sample thresholds.
-- Never commit `.env`, API tokens, webhook URLs, binary `.joblib` artifacts, or large generated CSVs.
+The dashboard can be hosted on [Streamlit Community Cloud](https://share.streamlit.io/) as a sample-data demo:
 
-See [WAREHOUSE_DESIGN.md](WAREHOUSE_DESIGN.md) and [INSTRUCTOR_DEMO.md](INSTRUCTOR_DEMO.md) for schema details and the live demonstration script.
+1. Choose **Create app**, select this repository and set `dashboard/app.py` as the app file.
+2. Under **Advanced settings → Secrets**, add `SMARTFARE_DEMO = "1"`.
+3. Deploy. Packages come from `dashboard/requirements.txt`.
+
+To show live warehouse results instead, deploy the API and database separately and point the dashboard at the API URL.
+
+---
+
+## Security and privacy
+
+- API keys, tokens and webhook URLs live only in `.env` or deployment secrets, never in code.
+- `.env`, `.streamlit/secrets.toml`, `.joblib` artifacts and large generated files are ignored by Git.
+- The Q&A bot asks Gemini for a single `SELECT` query and runs it over local CSV copies in an in-memory DuckDB.
+- The public demo does not save alerts.
+
+---
+
+## Known limitations
+
+- The public demo uses sample data; its prices are not live fares.
+- Historical data is synthetic, generated from real snapshot baselines. ML results are for demonstration and backtesting, not real market forecasts.
+- ML promotion stays gated until enough real daily provider history accumulates.
+- Live collection depends on provider API quotas (Amadeus test environment, SerpApi limits).
+- Affiliate tracking is API-only and not shown in the dashboard.
+
+---
+
+## Team
+
+**Team 1 · DEPI Data Engineering track · ALX5_AIS5_S3**
+
+- **Mohamed Khaled**
+- **Yassin Alaa**
+- **Jana Elnagey**
+- **Peter Fadel**
+
+Instructor: **Mohamed Hamed**
+
+Built for the DEPI (Digital Egypt Pioneers Initiative) graduation project.
+
+## Credits
+
+- Flight and hotel data: SerpApi (Google Flights, Google Hotels), Amadeus and Travelpayouts APIs.
+- Exchange rates: open.er-api.com.
+- Booking search links: Aviasales, Google Flights, Skyscanner.
+- AI for the optional Q&A bot: Google Gemini.
