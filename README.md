@@ -306,6 +306,23 @@ The dashboard can be hosted on [Streamlit Community Cloud](https://share.streaml
 
 To show live warehouse results instead, deploy the API and database separately and point the dashboard at the API URL.
 
+### Databricks data source (optional)
+
+The dashboard can also read the tracked flight and hotel data from Delta tables on Databricks (Free Edition works):
+
+1. Load the CSVs in `data/` into `workspace.smartfare`:
+   ```bash
+   pip install databricks-sql-connector
+   export DATABRICKS_SERVER_HOSTNAME=dbc-xxxx.cloud.databricks.com
+   export DATABRICKS_HTTP_PATH=/sql/1.0/warehouses/xxxx
+   export DATABRICKS_TOKEN=...   # personal access token, keep it out of Git
+   python scripts/load_to_databricks.py
+   ```
+   This creates `cai_international_flights`, `destination_hotels`, `historical_flights` and `historical_hotels`.
+2. Set `SMARTFARE_DATA_SOURCE = "databricks"` plus the three `DATABRICKS_*` values in Streamlit secrets (or `.env`).
+
+In this mode the routes list, the flight and hotel snapshot tabs, price history and booking curves are queried from Databricks. Views that need the API or the ML models (recommendations, cheapest windows, trip heatmap, predictions) keep using sample data, and alerts work as in the demo.
+
 ---
 
 ## Security and privacy
