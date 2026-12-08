@@ -102,11 +102,16 @@ The public demo does not host the FastAPI service, PostgreSQL warehouse, Prefect
 
 An optional Telegram bot answers questions about the project's flight and hotel CSV data. It uses Gemini to turn a question into read-only DuckDB SQL over the files in `data/`, runs the query, and replies in plain language. Answers come from the snapshot and synthetic datasets, not live fares.
 
+Get a Gemini key at <https://aistudio.google.com/apikey> and a bot token from [@BotFather](https://t.me/BotFather) (`/newbot`). Then, from the repository root on Windows:
+
 ```cmd
+pip install -r requirements-bot.txt
 set GEMINI_API_KEY=your-gemini-key
 set QA_BOT_TELEGRAM_TOKEN=your-bot-token
 python bot.py
 ```
+
+On macOS or Linux use `export NAME=value` instead of `set`. Optionally set `GEMINI_MODEL` (for example `gemini-2.5-flash`) to skip the start-up model search. The bot answers while the script runs; stop it with Ctrl+C. Only one copy can run per token.
 
 Never put the keys in `bot.py` or commit them.
 

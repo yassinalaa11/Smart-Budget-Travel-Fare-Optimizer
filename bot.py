@@ -1,4 +1,4 @@
-import os, re, time, requests, duckdb
+import os, time, requests, duckdb
 from datetime import date
 from urllib.parse import urlencode
 from google import genai
@@ -17,8 +17,9 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")  # w
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 # --- pick a working model ONCE, then stick with it ---
-MODEL = None
-for m in client.models.list():
+# Set GEMINI_MODEL (e.g. gemini-2.5-flash) to skip the search below.
+MODEL = os.environ.get("GEMINI_MODEL") or None
+for m in ([] if MODEL else client.models.list()):
     name = m.name.replace("models/", "")
     if "generateContent" not in (m.supported_actions or []) or "flash" not in name:
         continue
@@ -31,7 +32,7 @@ for m in client.models.list():
     except Exception as e:
         print(name, "->", getattr(e, "code", type(e).__name__))
 if MODEL is None:
-    raise SystemExit("no working model found")
+    raise SystemExit("no working Gemini model found: check GEMINI_API_KEY")
 print("using model:", MODEL)
 
 # --- load the repo's CSVs into an in-memory DuckDB, then lock file access ---
@@ -56,6 +57,20 @@ print("flight snapshot collected on", snap)
 
 # --- telegram loop ---
 api = f"https://api.telegram.org/bot{TG_TOKEN}"
+
+
+def send(chat_id, text):
+    try:
+        requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": text, "disable_web_page_preview": True}, timeout=20)
+    except requests.exceptions.RequestException as e:
+        print("telegram send error:", type(e).__name__)
+
+
+me = requests.get(f"{api}/getMe", timeout=20).json()
+if not me.get("ok"):
+    raise SystemExit("Telegram rejected QA_BOT_TELEGRAM_TOKEN: " + str(me.get("description")))
+requests.get(f"{api}/deleteWebhook", timeout=20)  # getUpdates does not work while a webhook is set
+print("telegram bot: @" + me["result"]["username"])
 offset = None
 history = {}  # telegram user id -> last few exchanges (question, SQL, answer)
 last_msg = {}  # telegram user id -> time of last message
@@ -64,11 +79,16 @@ print("bot running, Ctrl+C to stop")
 
 while True:
     try:
-        updates = requests.get(f"{api}/getUpdates", params={"timeout": 30, "offset": offset}, timeout=40).json().get("result", [])
-    except requests.exceptions.RequestException as e:
+        r = requests.get(f"{api}/getUpdates", params={"timeout": 30, "offset": offset}, timeout=40).json()
+    except (requests.exceptions.RequestException, ValueError) as e:
         print("telegram connection error:", type(e).__name__)
         time.sleep(5)
         continue
+    if not r.get("ok"):
+        print("telegram error:", r.get("description"))  # 409 Conflict = the bot is already running somewhere else
+        time.sleep(5)
+        continue
+    updates = r.get("result", [])
 
     for u in updates:
         offset = u["update_id"] + 1
@@ -79,16 +99,16 @@ while True:
         print("msg from", uid, ":", question)
 
         if ALLOWED and uid not in ALLOWED:
-            requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": f"Not authorized. Your ID: {uid}"})
+            send(chat_id, f"Not authorized. Your ID: {uid}")
             continue
 
         if question.strip().lower() == "/reset":
             history.pop(uid, None)
-            requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": "Memory cleared."})
+            send(chat_id, "Memory cleared.")
             continue
 
         if question.strip().lower() == "/start":
-            requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": "Hi! Ask me about flights from Cairo and hotels at the destinations, e.g. 'cheapest flight to Dubai' or 'best hotels in Istanbul under 3000 EGP'. I remember your last few questions. Send /reset to start over."})
+            send(chat_id, "Hi! Ask me about flights from Cairo and hotels at the destinations, e.g. 'cheapest flight to Dubai' or 'best hotels in Istanbul under 3000 EGP'. I remember your last few questions. Send /reset to start over.")
             continue
 
         now = time.time()
@@ -99,7 +119,7 @@ while True:
         if day != date.today():
             day, count = date.today(), 0
         if count >= DAILY_LIMIT:
-            requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": "Daily limit reached, try again tomorrow."})
+            send(chat_id, "Daily limit reached, try again tomorrow.")
             continue
         daily[uid] = (day, count + 1)
 
@@ -179,4 +199,4 @@ Data: {data}""")
             print("last query:", locals().get("query"))
             reply = "Sorry, I couldn't answer that. Try rephrasing."
 
-        requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": reply, "disable_web_page_preview": True})
+        send(chat_id, reply)
