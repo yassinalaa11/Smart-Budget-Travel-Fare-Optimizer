@@ -8,7 +8,7 @@
 
 **<https://smartfare.streamlit.app>**
 
-> Note: The public demo runs the Streamlit dashboard on **sample data**. It does not fetch live prices, hides the fare-drop estimates and does not save alerts. The full pipeline runs locally with Docker Compose.
+> Note: The public demo runs the Streamlit dashboard on **sample data**, so its prices are not live fares and the fare-drop estimates are hidden. **Price alerts work in the demo:** creating one sends a real Telegram message, and the alert is kept for your visit. The full pipeline runs locally with Docker Compose.
 
 **SmartFare** analyzes flight and hotel prices from **Cairo** to popular international destinations and helps travelers decide **where to go, when to travel and when to book**. Behind the dashboard sits a complete data-engineering pipeline: automated ingestion with Prefect, a **Bronze → Silver → Gold** PostgreSQL warehouse built with dbt, ML fare-drop forecasting with a model registry, a FastAPI service and a five-tab Streamlit app.
 
@@ -69,9 +69,11 @@ flowchart LR
 | **Flight deals** | Compare available fares by travel date |
 | **Hotel deals** | Browse hotel prices for the selected destination and stay dates |
 | **Price history** | Review recorded fare observations for a route over time |
-| **Price alerts** | Set a target price and get notified on Slack or Telegram when the fare drops below it |
+| **Price alerts** | Set a target price and get notified on Telegram (or Slack, where a webhook is set up) when the fare drops below it |
 
 With the full stack running, **Plan your trip** also shows the estimated chance of a fare drop and a likely low-price range. The public demo hides these, because its values are sample numbers.
+
+In the public demo, **Price alerts** keeps your alerts for the browser session and immediately sends a Telegram message that compares your target with the current sample fare. Slack is offered only when a Slack webhook is configured in the app's secrets.
 
 ---
 
@@ -285,8 +287,17 @@ python bot.py
 The dashboard can be hosted on [Streamlit Community Cloud](https://share.streamlit.io/) as a sample-data demo:
 
 1. Choose **Create app**, select this repository and set `dashboard/app.py` as the app file.
-2. Under **Advanced settings → Secrets**, add `SMARTFARE_DEMO = "1"`.
-3. Deploy. Packages come from `dashboard/requirements.txt`.
+2. Under **Advanced settings → Secrets**, add:
+
+   ```toml
+   SMARTFARE_DEMO = "1"
+   # Optional: send real alert messages from the demo
+   TELEGRAM_BOT_TOKEN = "your-bot-token"
+   TELEGRAM_CHAT_ID = "your-chat-id"
+   SLACK_WEBHOOK_URL = ""   # set to also offer Slack
+   ```
+
+3. Deploy. Packages come from `dashboard/requirements.txt`. Keep these values in Streamlit's secrets, never in the repository.
 
 To show live warehouse results instead, deploy the API and database separately and point the dashboard at the API URL.
 
@@ -297,13 +308,13 @@ To show live warehouse results instead, deploy the API and database separately a
 - API keys, tokens and webhook URLs live only in `.env` or deployment secrets, never in code.
 - `.env`, `.streamlit/secrets.toml`, `.joblib` artifacts and large generated files are ignored by Git.
 - The Q&A bot asks Gemini for a single `SELECT` query and runs it over local CSV copies in an in-memory DuckDB.
-- The public demo does not save alerts.
+- The public demo keeps alerts only in the browser session; nothing is written to a database.
 
 ---
 
 ## Known limitations
 
-- The public demo uses sample data; its prices are not live fares.
+- The public demo uses sample data; its prices are not live fares, and its alerts last only for the browser session.
 - Historical data is synthetic, generated from real snapshot baselines. ML results are for demonstration and backtesting, not real market forecasts.
 - ML promotion stays gated until enough real daily provider history accumulates.
 - Live collection depends on provider API quotas (Amadeus test environment, SerpApi limits).
