@@ -2,6 +2,7 @@ import os
 from datetime import date, timedelta
 from html import escape
 from urllib.parse import urlencode
+from uuid import uuid4
 
 import httpx
 import pandas as pd
@@ -9,10 +10,10 @@ import plotly.graph_objects as go
 import streamlit as st
 
 try:
-    from dashboard.demo_data import demo_get
+    from dashboard.demo_data import EGP_PER_USD, demo_get
     from dashboard.scene import CITY_SCENE, apply_theme, set_scene
 except ImportError:
-    from demo_data import demo_get
+    from demo_data import EGP_PER_USD, demo_get
     from scene import CITY_SCENE, apply_theme, set_scene
 
 API_URL = os.getenv("SMARTFARE_API_URL", "http://localhost:8000").rstrip("/")
@@ -27,6 +28,40 @@ def _demo_mode_enabled() -> bool:
 
 
 DEMO_MODE = _demo_mode_enabled()
+
+
+def _setting(name: str) -> str:
+    """Read a setting from Streamlit secrets, falling back to an environment variable."""
+    try:
+        value = st.secrets.get(name, os.getenv(name, ""))
+    except Exception:
+        value = os.getenv(name, "")
+    return str(value or "").strip()
+
+
+def send_preview_alert(text: str, channel: str) -> list[str]:
+    """In preview mode, post an alert message to the Telegram chat or Slack webhook set in secrets.
+
+    Returns the names of the services that accepted the message (empty when none are set up).
+    """
+    sent = []
+    tg_token, tg_chat = _setting("TELEGRAM_BOT_TOKEN"), _setting("TELEGRAM_CHAT_ID")
+    slack_url = _setting("SLACK_WEBHOOK_URL")
+    if channel in {"telegram", "all"} and tg_token and tg_chat:
+        try:
+            resp = httpx.post(f"https://api.telegram.org/bot{tg_token}/sendMessage",
+                              json={"chat_id": tg_chat, "text": text}, timeout=10.0)
+            if resp.is_success:
+                sent.append("Telegram")
+        except httpx.HTTPError:
+            pass
+    if channel in {"slack", "all"} and slack_url:
+        try:
+            if httpx.post(slack_url, json={"text": text}, timeout=10.0).is_success:
+                sent.append("Slack")
+        except httpx.HTTPError:
+            pass
+    return sent
 
 CITY_NAMES = {
     "LHR": "London", "KWI": "Kuwait City", "CDG": "Paris", "FRA": "Frankfurt", "FCO": "Rome", "IST": "Istanbul", "ATH": "Athens",
@@ -52,9 +87,16 @@ def get_json(path: str) -> list[dict] | dict:
     return response.json()
 
 
+def _preview_alerts() -> list[dict]:
+    """Alerts created in preview mode, kept for this browser session only."""
+    return st.session_state.setdefault("preview_alerts", [])
+
+
 def get_json_live(path: str) -> list[dict] | dict:
     """Fetch a JSON answer from the API without caching, or sample data in demo mode."""
     if DEMO_MODE:
+        if path.startswith("/api/v1/alerts"):
+            return list(_preview_alerts())
         return demo_get(path)
     response = httpx.get(f"{API_URL}{path}", timeout=15.0)
     response.raise_for_status()
@@ -77,6 +119,14 @@ class DemoResponse:
 def api_send(method: str, path: str, **kwargs):
     """Send a write request (POST or DELETE) to the API; in demo mode return an empty success."""
     if DEMO_MODE:
+        # Preview mode has no database: keep alerts in the browser session so the flow can be shown.
+        if method == "POST" and path == "/api/v1/alerts":
+            alert = {**kwargs.get("json", {}), "alert_id": uuid4().hex, "is_active": True}
+            _preview_alerts().append(alert)
+            return DemoResponse(alert)
+        if method == "DELETE" and path.startswith("/api/v1/alerts/"):
+            alert_id = path.rsplit("/", 1)[-1]
+            st.session_state["preview_alerts"] = [a for a in _preview_alerts() if a["alert_id"] != alert_id]
         return DemoResponse({"checked": 0, "triggered": 0})
     return httpx.request(method, f"{API_URL}{path}", **kwargs)
 
@@ -293,7 +343,6 @@ plane_icon = (
     "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' "
     "stroke-linejoin='round'><path d='M2.5 19.5 21 11 3 4l3.2 6.2L14 12l-7.8 1.8z'/></svg>"
 )
-demo_note = "<span class='sf-note'>Preview mode · prices on this page are sample data, not real fares</span>" if DEMO_MODE else ""
 with hero:
     html(
         f"""
@@ -301,7 +350,6 @@ with hero:
         <div class='sf-brand'>{plane_icon}SmartFare</div>
         <h1>Cairo to {escape(city)}</h1>
         <p>See what a trip to {escape(city)} costs, which dates are cheapest, and the best moment to book.</p>
-        {demo_note}
         </div>
         """
     )
@@ -530,8 +578,6 @@ with history_tab:
             if not points:
                 st.info("No price history for these dates yet.")
             else:
-                if any(p["contains_demo_data"] for p in points):
-                    st.caption("Some of these prices are sample data, not real fares.")
                 frame = pd.DataFrame(points)
                 frame["observed_date"] = pd.to_datetime(frame["observed_date"])
                 latest = points[-1]
@@ -560,13 +606,16 @@ with history_tab:
 with alerts_tab:
     try:
         heading(f"Tell me when a flight to {city} gets cheaper", "We'll post a message when the fare reaches your target.")
-        if DEMO_MODE:
-            st.info("Preview mode: alerts are not saved or sent here. They work when SmartFare runs with its API and database.")
         with st.form("create_alert_form"):
             a_dep = st.date_input("Travel date", value=date.today() + timedelta(days=30), min_value=date.today())
             a_target = st.number_input("Alert me at or below (USD)", min_value=10.0, max_value=5000.0, value=200.0, step=5.0)
-            a_channel = st.selectbox("Send it to", list(CHANNELS))
-            st.caption("Alerts go to the Slack or Telegram channel set up for this SmartFare installation.")
+            # The hosted preview only offers Slack once a Slack webhook is configured in its secrets.
+            channel_options = list(CHANNELS)
+            if DEMO_MODE and not _setting("SLACK_WEBHOOK_URL"):
+                channel_options = ["Telegram"]
+            a_channel = st.selectbox("Send it to", channel_options)
+            where = "Slack or Telegram channel" if len(channel_options) > 1 else "Telegram chat"
+            st.caption(f"Alerts go to the {where} set up for this SmartFare installation.")
             if st.form_submit_button("Create alert", width="stretch"):
                 resp = api_send(
                     "POST", "/api/v1/alerts",
@@ -575,10 +624,27 @@ with alerts_tab:
                     timeout=15.0,
                 )
                 resp.raise_for_status()
+                when = f"Cairo to {city} on {nice_date(a_dep.isoformat())} drops to ${a_target:,.0f} or less"
                 if DEMO_MODE:
-                    st.warning("Preview mode: this alert was not saved.")
+                    # Sample fare for that date, converted to USD, so the message can say where it stands.
+                    sample = demo_get(f"/api/v1/routes/{route_id}/recommendation?departure_date={a_dep.isoformat()}")
+                    fare_usd = float(sample["current_price"]) / EGP_PER_USD
+                    status = (
+                        f"Good news: the sample fare is already ${fare_usd:,.0f}, at or below your target."
+                        if fare_usd <= a_target else
+                        f"The sample fare is ${fare_usd:,.0f} now, above your target."
+                    )
+                    sent = send_preview_alert(
+                        f"✈️ SmartFare price alert\nCairo to {city}, {nice_date(a_dep.isoformat())}\n"
+                        f"Target: ${a_target:,.0f} or less\n{status}",
+                        CHANNELS[a_channel],
+                    )
+                    if sent:
+                        st.success(f"Alert added and a message was sent to {' and '.join(sent)}. {status}")
+                    else:
+                        st.success(f"Alert added. In the full app we'd message you when {when}.")
                 else:
-                    st.success(f"Done. We'll tell you if Cairo to {city} on {nice_date(a_dep.isoformat())} drops to ${a_target:,.0f} or less.")
+                    st.success(f"Done. We'll tell you if {when}.")
 
         active = get_json_live("/api/v1/alerts?active_only=true")
         heading("Your alerts")
