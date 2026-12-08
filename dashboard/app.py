@@ -2,6 +2,7 @@ import os
 from datetime import date, timedelta
 from html import escape
 from urllib.parse import urlencode
+from uuid import uuid4
 
 import httpx
 import pandas as pd
@@ -52,9 +53,16 @@ def get_json(path: str) -> list[dict] | dict:
     return response.json()
 
 
+def _preview_alerts() -> list[dict]:
+    """Alerts created in preview mode, kept for this browser session only."""
+    return st.session_state.setdefault("preview_alerts", [])
+
+
 def get_json_live(path: str) -> list[dict] | dict:
     """Fetch a JSON answer from the API without caching, or sample data in demo mode."""
     if DEMO_MODE:
+        if path.startswith("/api/v1/alerts"):
+            return list(_preview_alerts())
         return demo_get(path)
     response = httpx.get(f"{API_URL}{path}", timeout=15.0)
     response.raise_for_status()
@@ -77,6 +85,14 @@ class DemoResponse:
 def api_send(method: str, path: str, **kwargs):
     """Send a write request (POST or DELETE) to the API; in demo mode return an empty success."""
     if DEMO_MODE:
+        # Preview mode has no database: keep alerts in the browser session so the flow can be shown.
+        if method == "POST" and path == "/api/v1/alerts":
+            alert = {**kwargs.get("json", {}), "alert_id": uuid4().hex, "is_active": True}
+            _preview_alerts().append(alert)
+            return DemoResponse(alert)
+        if method == "DELETE" and path.startswith("/api/v1/alerts/"):
+            alert_id = path.rsplit("/", 1)[-1]
+            st.session_state["preview_alerts"] = [a for a in _preview_alerts() if a["alert_id"] != alert_id]
         return DemoResponse({"checked": 0, "triggered": 0})
     return httpx.request(method, f"{API_URL}{path}", **kwargs)
 
@@ -561,7 +577,8 @@ with alerts_tab:
     try:
         heading(f"Tell me when a flight to {city} gets cheaper", "We'll post a message when the fare reaches your target.")
         if DEMO_MODE:
-            st.info("Preview mode: alerts are not saved or sent here. They work when SmartFare runs with its API and database.")
+            st.info("Preview mode: alerts you create here are kept for this visit only and no messages are sent. "
+                    "With the API and database, they are saved and checked after every daily price update.")
         with st.form("create_alert_form"):
             a_dep = st.date_input("Travel date", value=date.today() + timedelta(days=30), min_value=date.today())
             a_target = st.number_input("Alert me at or below (USD)", min_value=10.0, max_value=5000.0, value=200.0, step=5.0)
@@ -575,10 +592,11 @@ with alerts_tab:
                     timeout=15.0,
                 )
                 resp.raise_for_status()
+                when = f"Cairo to {city} on {nice_date(a_dep.isoformat())} drops to ${a_target:,.0f} or less"
                 if DEMO_MODE:
-                    st.warning("Preview mode: this alert was not saved.")
+                    st.success(f"Alert added. In the full app we'd message you when {when}.")
                 else:
-                    st.success(f"Done. We'll tell you if Cairo to {city} on {nice_date(a_dep.isoformat())} drops to ${a_target:,.0f} or less.")
+                    st.success(f"Done. We'll tell you if {when}.")
 
         active = get_json_live("/api/v1/alerts?active_only=true")
         heading("Your alerts")
