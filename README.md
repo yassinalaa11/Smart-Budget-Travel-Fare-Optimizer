@@ -274,11 +274,16 @@ Full interactive docs at <http://localhost:8000/docs>.
 
 `bot.py` answers plain-language questions about the project's flight and hotel CSVs. Gemini turns the question into read-only DuckDB SQL, the bot runs it and replies with the answer. Answers come from the snapshot and synthetic datasets, not live fares.
 
+Get a Gemini key at <https://aistudio.google.com/apikey> and a bot token from [@BotFather](https://t.me/BotFather) (`/newbot`), then run from the repository root:
+
 ```bash
+pip install -r requirements-bot.txt
 export GEMINI_API_KEY=your-gemini-key
 export QA_BOT_TELEGRAM_TOKEN=your-bot-token
 python bot.py
 ```
+
+On Windows `cmd` use `set NAME=value` instead of `export`. Optionally set `GEMINI_MODEL` (for example `gemini-2.5-flash`) to skip the start-up model search. The bot answers only while the script runs, and only one copy can run per token.
 
 ---
 
