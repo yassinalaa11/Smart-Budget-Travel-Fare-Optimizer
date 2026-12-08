@@ -29,7 +29,7 @@ def _demo_mode_enabled() -> bool:
 DEMO_MODE = _demo_mode_enabled()
 
 CITY_NAMES = {
-    "LHR": "London", "CDG": "Paris", "FRA": "Frankfurt", "FCO": "Rome", "IST": "Istanbul", "ATH": "Athens",
+    "LHR": "London", "KWI": "Kuwait City", "CDG": "Paris", "FRA": "Frankfurt", "FCO": "Rome", "IST": "Istanbul", "ATH": "Athens",
     "DXB": "Dubai", "DOH": "Doha", "AUH": "Abu Dhabi", "JED": "Jeddah", "RUH": "Riyadh", "AMM": "Amman",
     "JFK": "New York", "YYZ": "Toronto", "BOM": "Mumbai",
 }
@@ -122,6 +122,10 @@ def load_flight_snapshot() -> pd.DataFrame:
     for column in ["min_total_price", "median_total_price", "price_egp", "offer_count", "response_count"]:
         if column in frame:
             frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    # The real API sends min_total_price plus a currency code; the tab reads an EGP price column.
+    if "price_egp" not in frame and "min_total_price" in frame:
+        is_egp = frame.get("currency_code", pd.Series("EGP", index=frame.index)).fillna("EGP").eq("EGP")
+        frame["price_egp"] = frame["min_total_price"].where(is_egp)
     return frame
 
 
@@ -134,6 +138,17 @@ def load_hotel_snapshot() -> pd.DataFrame:
     ]:
         if column in frame:
             frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    # The real API uses warehouse column names; rename them to the ones the hotel tab reads.
+    frame = frame.rename(columns={
+        "hotel_name": "name", "checkin_date": "check_in", "checkout_date": "check_out",
+    })
+    if "price_per_night_egp" not in frame and not frame.empty:
+        is_egp = frame.get("currency_code", pd.Series("EGP", index=frame.index)).fillna("EGP").eq("EGP")
+        nightly = frame["nightly_price"] if "nightly_price" in frame else pd.Series(float("nan"), index=frame.index)
+        if {"total_price_egp", "check_in", "check_out"} <= set(frame.columns):
+            nights = (pd.to_datetime(frame["check_out"]) - pd.to_datetime(frame["check_in"])).dt.days
+            nightly = nightly.fillna(frame["total_price_egp"] / nights.where(nights > 0))
+        frame["price_per_night_egp"] = nightly.where(is_egp)
     return frame
 
 
@@ -145,8 +160,9 @@ def html(markup: str) -> None:
     st.markdown(" ".join(line.strip() for line in markup.splitlines() if line.strip()), unsafe_allow_html=True)
 
 
-def money(currency: str, value: float) -> str:
-    return f"{currency} {value:,.0f}"
+def money(currency: str, value: float | str) -> str:
+    # The API sends prices as decimal strings, so convert before formatting.
+    return f"{currency} {float(value):,.0f}"
 
 
 def nice_date(iso: str) -> str:
@@ -299,9 +315,11 @@ with hero:
 # ---------------------------------------------------------------------------------------
 with plan_tab:
     try:
-        departures = get_json(f"/api/v1/routes/{route_id}/departures")
+        # Only plan trips that have not left yet; past dates stay visible in Price history.
+        today_iso = date.today().isoformat()
+        departures = [d for d in get_json(f"/api/v1/routes/{route_id}/departures") if d["departure_date"] >= today_iso]
         if not departures:
-            st.info(f"We don't have travel dates for {city} yet.")
+            st.info(f"We don't have upcoming travel dates for {city} yet.")
         else:
             labels = {trip_label(d): d for d in departures}
             choice = st.selectbox("When do you want to travel?", list(labels), key=f"dates_{route_id}")
