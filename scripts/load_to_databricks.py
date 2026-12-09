@@ -59,7 +59,7 @@ def main() -> int:
         server_hostname=settings["DATABRICKS_SERVER_HOSTNAME"],
         http_path=settings["DATABRICKS_HTTP_PATH"],
         access_token=settings["DATABRICKS_TOKEN"],
-        staging_allowed_local_path=str(DATA_DIR),
+        staging_allowed_local_path=str(DATA_DIR.resolve()),
     ) as conn, conn.cursor() as cursor:
         cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {catalog}.{schema}")
         cursor.execute(f"CREATE VOLUME IF NOT EXISTS {catalog}.{schema}.{args.volume}")
@@ -70,7 +70,10 @@ def main() -> int:
                 continue
             remote = f"{volume_path}/{filename}"
             print(f"upload {filename} -> {remote}")
-            cursor.execute(f"PUT '{local}' INTO '{remote}' OVERWRITE")
+            # Forward slashes: Databricks SQL treats backslashes in string literals as escapes,
+            # which mangles Windows paths such as C:\Users\... before they come back to the client.
+            local_sql = local.resolve().as_posix().replace("'", "\\'")
+            cursor.execute(f"PUT '{local_sql}' INTO '{remote}' OVERWRITE")
             cursor.execute(f"""
                 CREATE OR REPLACE TABLE {catalog}.{schema}.{table} AS
                 SELECT * FROM read_files('{remote}', format => 'csv', header => true,
