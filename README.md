@@ -216,7 +216,7 @@ Smart-Budget-Travel-Fare-Optimizer/
 
 | Document | File |
 | --- | --- |
-| Defense presentation (14 slides, PowerPoint) | [`docs/SmartFare Defense Slides.pptx`](<docs/SmartFare Defense Slides.pptx>) |
+| Defense presentation (15 slides, PowerPoint) | [`docs/SmartFare Defense Slides.pptx`](<docs/SmartFare Defense Slides.pptx>) |
 | **Project infographic** | [`docs/SmartFare_Infographic.png`](docs/SmartFare_Infographic.png) |
 | Requirements Gathering | [`docs/Requirements Gathering - Smart Budget Travel & Fare Optimizer.pdf`](<docs/Requirements Gathering - Smart Budget Travel & Fare Optimizer.pdf>) |
 | Literature Review | [`docs/Literature Review - Smart Budget Travel & Fare Optimizer.pdf`](<docs/Literature Review - Smart Budget Travel & Fare Optimizer.pdf>) |
@@ -376,6 +376,51 @@ Keep all of these values in GitHub and Streamlit secrets, never in the repositor
 - ML promotion stays gated until enough real daily provider history accumulates.
 - Live collection depends on provider API quotas (Travelpayouts, SerpApi limits). Amadeus closed its self-service APIs in 2026, so its collector is kept only for reference.
 - Affiliate tracking is API-only and not shown in the dashboard.
+
+---
+
+## Future work
+
+SmartFare works end to end today, on real daily data, but it is a course prototype. These are the next steps to turn it into a real product.
+
+### 1. Real revenue
+
+The affiliate tracking engine already exists in the API (`sub_id` click logging, conversions, commission and RPM in `/api/v1/affiliate/stats`). To earn real money:
+
+- **Affiliate commission on every booking.** Register a real Travelpayouts partner account, replace the demo `TRAVELPAYOUTS_MARKER`, and send every *Book* button in the dashboard through `/api/v1/redirect/book`, so each click is tracked and each booking pays a commission. Add hotel affiliate links the same way.
+- **Trip bundles.** Combine the flight and the hotel with the lowest *total* trip cost (the trip-cost heatmap already computes this) into one bookable package, earning a commission on both parts.
+- **Premium alerts (freemium).** Free users get a few price alerts; a small monthly plan gives unlimited routes, instant alerts and flexible-date alerts ("tell me the cheapest weekend in March").
+- **Sponsored hotel listings**, clearly marked *Sponsored*, while the BOOK_NOW / WAIT recommendation stays neutral and data-driven.
+- **B2B forecasts API.** Travel agencies and tour operators can pay for API access to the price forecasts, the price history, booking curves and cheapest-window analytics.
+- **Partner promo codes or cashback** shared from the commission, so travelers have a reason to book through SmartFare.
+
+### 2. More cities, in both directions
+
+Today every route starts in Cairo. Routes are configuration (`ingestion/config.py`) and `dim_route` already stores an origin and a destination, so growing is mostly configuration and API quota:
+
+- **More Egyptian origins**, such as Alexandria, Hurghada and Sharm El Sheikh.
+- **Inbound routes into Cairo** (for example London → Cairo or Riyadh → Cairo) for tourists, expats and Egyptians abroad coming home.
+- **Any origin to any destination** for users outside Egypt.
+- **Spend the quota where demand is**: rank routes by searches and alerts, and move to a paid SerpApi plan or a bulk data source to cover more routes per day.
+
+### 3. From local to global
+
+| Local today | Global next |
+| --- | --- |
+| Origin fixed to Cairo | The user picks any origin |
+| Price alerts go to one configured Telegram chat | Per-user alerts: each user links their own chat with `/start`, plus WhatsApp and email alerts |
+| Prices compared in USD | Shown in the user's own currency (EGP, EUR, SAR, …) using the daily FX table already in the warehouse |
+| English interface | Arabic and English, including Arabic answers from the Q&A bot |
+| Seasons and holidays tuned to Egypt | Public and school holidays for every origin and destination country |
+| One free-plan deployment | User accounts, saved trips and hosting that scales |
+
+### 4. Data, streaming and ML
+
+- **Real-time streaming with Kafka.** Today prices are collected once a day in a batch. Next, collectors publish price events to Kafka topics, a stream consumer writes them to Bronze within seconds, and alerts fire as soon as a fare drops instead of waiting for the 4 AM run. The daily dbt build stays for the Silver and Gold layers.
+- Re-train and re-validate the models on months of real daily history, and promote ML route by route once it beats the baseline.
+- Add more providers to widen coverage and cross-check prices.
+- Let the Q&A bot read the live Neon warehouse instead of the CSV files.
+- Show the ingestion completeness SLA and data-quality results on an ops dashboard.
 
 ---
 
