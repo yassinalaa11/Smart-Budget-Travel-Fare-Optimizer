@@ -4,6 +4,15 @@
 
 # SmartFare — Smart Budget Travel & Fare Optimizer
 
+## Submission contents
+
+| Required item | Where to find it |
+| --- | --- |
+| **Project source code** | This repository: `ingestion/`, `transform/`, `ml/`, `api/`, `dashboard/`, `db/`, `bot.py` (see [Project structure](#project-structure)) |
+| **Presentation** | [`docs/SmartFare Defense Slides.pptx`](<docs/SmartFare Defense Slides.pptx>) |
+| **Infographic** | [`docs/SmartFare_Infographic.png`](docs/SmartFare_Infographic.png) (also shown at the top of this page) |
+| **Project documentation** | This README, plus [`docs/`](docs/): Requirements Gathering, Literature Review, Project Planning & Management, Warehouse Design, Demo walkthrough (see [Project documents](#project-documents)) |
+
 ## Try it live
 
 | | Link |
@@ -197,6 +206,7 @@ Smart-Budget-Travel-Fare-Optimizer/
 │  ├─ WAREHOUSE_DESIGN.md   schema details
 │  ├─ INSTRUCTOR_DEMO.md    live demo walkthrough
 │  ├─ SmartFare Defense Slides.pptx   defense presentation
+│  ├─ SmartFare_Infographic.png       project infographic
 │  └─ *.pdf                 Requirements Gathering, Literature Review, Project Planning & Management
 ├─ assets/                  project infographic
 └─ README.md
@@ -207,7 +217,7 @@ Smart-Budget-Travel-Fare-Optimizer/
 | Document | File |
 | --- | --- |
 | Defense presentation (14 slides, PowerPoint) | [`docs/SmartFare Defense Slides.pptx`](<docs/SmartFare Defense Slides.pptx>) |
-| Project infographic | [`assets/smartfare-poster.png`](assets/smartfare-poster.png) |
+| **Project infographic** | [`docs/SmartFare_Infographic.png`](docs/SmartFare_Infographic.png) |
 | Requirements Gathering | [`docs/Requirements Gathering - Smart Budget Travel & Fare Optimizer.pdf`](<docs/Requirements Gathering - Smart Budget Travel & Fare Optimizer.pdf>) |
 | Literature Review | [`docs/Literature Review - Smart Budget Travel & Fare Optimizer.pdf`](<docs/Literature Review - Smart Budget Travel & Fare Optimizer.pdf>) |
 | Project Planning & Management | [`docs/Project Planning & Management - Smart Budget Travel & Fare Optimizer.pdf`](<docs/Project Planning & Management - Smart Budget Travel & Fare Optimizer.pdf>) |
