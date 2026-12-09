@@ -14,7 +14,7 @@ with raw_responses as (
         dag_run_id
     from {{ source('raw', 'api_responses') }}
     where response_status between 200 and 299
-      and provider in ('mock', 'amadeus', 'travelpayouts', 'serpapi_snapshot')
+      and provider in ('mock', 'amadeus', 'travelpayouts', 'serpapi', 'serpapi_snapshot')
 ), expanded_offers as (
     select
         raw_responses.*,

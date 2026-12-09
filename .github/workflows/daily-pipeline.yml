@@ -44,11 +44,15 @@ jobs:
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
       SMARTFARE_PUBLIC_API_URL: ${{ vars.SMARTFARE_API_URL }}
       # Providers switch from mock to live automatically once their keys are set.
-      SMARTFARE_PROVIDER: ${{ vars.SMARTFARE_PROVIDER || (secrets.TRAVELPAYOUTS_TOKEN != '' && 'travelpayouts') || 'mock' }}
+      # Flights: Travelpayouts if its token is set, otherwise Google Flights through SerpApi.
+      SMARTFARE_PROVIDER: ${{ vars.SMARTFARE_PROVIDER || (secrets.TRAVELPAYOUTS_TOKEN != '' && 'travelpayouts') || (secrets.SERPAPI_API_KEY != '' && 'serpapi') || 'mock' }}
       SMARTFARE_HOTEL_PROVIDER: ${{ vars.SMARTFARE_HOTEL_PROVIDER || (secrets.SERPAPI_API_KEY != '' && 'serpapi') || 'mock' }}
-      SMARTFARE_MAX_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_REQUESTS_PER_RUN || '25' }}
-      # SerpApi's free plan has a small monthly search allowance, so keep hotel searches per day low.
-      SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN || '5' }}
+      # SerpApi's free plan allows about 100 searches a month, shared by flights and hotels:
+      # daily 2 flight + 1 hotel searches (~90/month). A run started by a push to the review
+      # branch is the first fill, so it searches every route once.
+      SMARTFARE_MAX_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_REQUESTS_PER_RUN || (secrets.TRAVELPAYOUTS_TOKEN != '' && '25') || (github.event_name == 'push' && '15') || '2' }}
+      SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN || (github.event_name == 'push' && '3') || '1' }}
+      SERPAPI_MONTHLY_FLIGHT_SEARCHES: ${{ vars.SERPAPI_MONTHLY_FLIGHT_SEARCHES || '70' }}
       DBT_THREADS: "2"
     steps:
       - name: Check that the database secret is set

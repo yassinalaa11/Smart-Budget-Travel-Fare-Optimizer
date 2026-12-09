@@ -107,3 +107,54 @@ async def test_request_with_retry_raises_on_persistent_timeout() -> None:
                 base_delay=0.001,
                 max_delay=0.005,
             )
+
+
+def test_serpapi_flight_queries_rotate_routes_and_cover_all_with_big_budget() -> None:
+    from datetime import date
+
+    from ingestion.collector import build_serpapi_queries
+    from ingestion.config import ROUTES
+
+    day = date(2026, 12, 9)
+    small = build_serpapi_queries(day, max_requests=2)
+    assert len(small) == 2
+    assert all((q.return_date - q.departure_date).days == 7 for q in small)
+    next_day = build_serpapi_queries(date(2026, 12, 10), max_requests=2)
+    assert {q.destination for q in small}.isdisjoint({q.destination for q in next_day})
+    full = build_serpapi_queries(day, max_requests=15)
+    assert {q.destination for q in full} == {r["destination"] for r in ROUTES}
+
+
+async def test_serpapi_flight_client_normalizes_google_flights_results() -> None:
+    from datetime import date
+
+    import httpx
+
+    from ingestion.clients.serpapi_flights import SerpApiFlightClient
+
+    body = {
+        "best_flights": [{
+            "flights": [
+                {"airline": "EgyptAir", "flight_number": "MS 910", "departure_airport": {"time": "2027-01-05 09:00"},
+                 "arrival_airport": {"time": "2027-01-05 13:00"}, "airplane": "A320", "travel_class": "Economy"},
+            ],
+            "total_duration": 240, "price": 312, "type": "Round trip",
+            "carbon_emissions": {"this_flight": 180000},
+        }],
+        "other_flights": [{"flights": [], "price": None}],
+        "price_insights": {"lowest_price": 312, "price_level": "low", "typical_price_range": [300, 450]},
+    }
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(request.url.params)
+        return httpx.Response(200, json=body)
+
+    client = SerpApiFlightClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), api_key="k")
+    resp = await client.search_flights(origin="cai", destination="dxb",
+                                       departure_date=date(2027, 1, 5), return_date=date(2027, 1, 12))
+    assert seen["engine"] == "google_flights" and seen["departure_id"] == "CAI" and seen["type"] == "1"
+    assert resp.record_count == 1
+    offer = resp.payload["data"][0]
+    assert offer["price"] == {"total": "312.00", "currency": "USD"}
+    assert offer["return_date"] == "2027-01-12" and offer["stops"] == 0 and offer["airline"] == "EgyptAir"
