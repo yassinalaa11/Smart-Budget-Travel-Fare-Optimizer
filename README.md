@@ -89,6 +89,26 @@ flowchart LR
 
 ---
 
+## Screenshots
+
+Taken from the live site and the live Telegram bot.
+
+**Plan your trip: BOOK / WAIT forecast** (Cairo to Doha, 6 days before departure)
+
+![SmartFare live site: Book now recommendation for Cairo to Doha](assets/screenshots/site-book-now.png)
+
+| Cheapest dates (flight + hotel) | Price alerts |
+| --- | --- |
+| ![Cheapest dates to go, flight plus hotel, lowest total first](assets/screenshots/site-cheapest-dates.png) | ![Price alert form and saved alerts](assets/screenshots/site-price-alerts.png) |
+
+**SmartFare Helper on Telegram**
+
+| Hotel question | Flight question + price alert |
+| --- | --- |
+| <img src="assets/screenshots/bot-hotels-qa.png" alt="Bot answering best hotels in Istanbul under 3000 EGP" width="320"> | <img src="assets/screenshots/bot-flight-and-alert.png" alt="Bot answering best flight to Istanbul, then a SmartFare price alert" width="320"> |
+
+---
+
 ## Quick start
 
 ### 1. Requirements
@@ -208,7 +228,7 @@ NHA-5-029/
 │  ├─ SmartFare Defense Slides.pptx   defense presentation
 │  ├─ SmartFare_Infographic.png       project infographic
 │  └─ *.pdf                 Requirements Gathering, Literature Review, Project Planning & Management
-├─ assets/                  project infographic
+├─ assets/                  infographic and screenshots/ of the live site and bot
 └─ README.md
 ```
 
@@ -216,7 +236,7 @@ NHA-5-029/
 
 | Document | File |
 | --- | --- |
-| Defense presentation (15 slides, PowerPoint) | [`docs/SmartFare Defense Slides.pptx`](<docs/SmartFare Defense Slides.pptx>) |
+| Defense presentation (17 slides, PowerPoint) | [`docs/SmartFare Defense Slides.pptx`](<docs/SmartFare Defense Slides.pptx>) |
 | **Project infographic** | [`docs/SmartFare_Infographic.png`](docs/SmartFare_Infographic.png) |
 | Requirements Gathering | [`docs/Requirements Gathering - Smart Budget Travel & Fare Optimizer.pdf`](<docs/Requirements Gathering - Smart Budget Travel & Fare Optimizer.pdf>) |
 | Literature Review | [`docs/Literature Review - Smart Budget Travel & Fare Optimizer.pdf`](<docs/Literature Review - Smart Budget Travel & Fare Optimizer.pdf>) |
