@@ -15,6 +15,7 @@ from typing import Any
 from uuid import uuid4
 
 import asyncpg
+from ingestion.db_url import asyncpg_dsn
 
 REQUIRED = {
     "observed_at", "source", "hotel_id", "city_iata", "checkin_date",
@@ -33,7 +34,7 @@ async def import_file(path: Path) -> tuple[int, int]:
     database_url = os.getenv("DATABASE_URL", "")
     if not database_url:
         raise RuntimeError("DATABASE_URL is required")
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    database_url = asyncpg_dsn(database_url)
     pool = await asyncpg.create_pool(database_url)
     inserted = skipped = 0
     try:

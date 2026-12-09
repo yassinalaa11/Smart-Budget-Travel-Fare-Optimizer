@@ -1,6 +1,9 @@
 import os
+import sys
+import tempfile
 from datetime import date, timedelta
 from html import escape
+from pathlib import Path
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -15,9 +18,6 @@ try:
 except ImportError:
     from demo_data import EGP_PER_USD, demo_get
     from scene import CITY_SCENE, apply_theme, set_scene
-
-API_URL = os.getenv("SMARTFARE_API_URL", "http://localhost:8000").rstrip("/")
-
 
 def _demo_mode_enabled() -> bool:
     try:
@@ -37,6 +37,58 @@ def _setting(name: str) -> str:
     except Exception:
         value = os.getenv(name, "")
     return str(value or "").strip()
+
+
+# The hosted app reads the API address from Streamlit secrets; Docker Compose sets it as an environment variable.
+API_URL = (_setting("SMARTFARE_API_URL") or "http://localhost:8000").rstrip("/")
+# A separately hosted API may sleep when idle, so give requests room to wait for it.
+API_TIMEOUT = 45.0
+# With only DATABASE_URL in the secrets, the app runs the FastAPI service inside this process
+# and reads the cloud warehouse directly, so no separate API host is needed.
+IN_PROCESS_API = not DEMO_MODE and not _setting("SMARTFARE_API_URL") and bool(_setting("DATABASE_URL"))
+
+
+@st.cache_resource(show_spinner="Connecting to the live price warehouse…")
+def _in_process_client():
+    """Start the SmartFare API inside Streamlit, with models downloaded from the warehouse."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    for name in ("DATABASE_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "SLACK_WEBHOOK_URL"):
+        if _setting(name):
+            os.environ[name] = _setting(name)
+    # Hold no idle connections, so the free database can sleep between visits.
+    os.environ.setdefault("SMARTFARE_DB_POOL_MIN_SIZE", "0")
+    os.environ.setdefault("SMARTFARE_DB_POOL_MAX_SIZE", "3")
+    os.environ.setdefault("SMARTFARE_DB_IDLE_SECONDS", "60")
+
+    import asyncio
+
+    from ingestion.db_url import asyncpg_dsn
+    from ml.artifact_store import download
+
+    artifacts = tempfile.mkdtemp(prefix="smartfare-models-")
+    try:
+        asyncio.run(download(Path(artifacts), asyncpg_dsn(os.environ["DATABASE_URL"])))
+    except Exception:  # without models the API falls back to its statistical baseline
+        pass
+    os.environ["SMARTFARE_ARTIFACTS_DIR"] = artifacts
+
+    from fastapi.testclient import TestClient
+
+    from api.main import app
+
+    client = TestClient(app, raise_server_exceptions=False)
+    client.__enter__()  # runs the app's startup (database pool, model registry) and keeps it running
+    return client
+
+
+def _http(method: str, path: str, **kwargs):
+    if IN_PROCESS_API:
+        kwargs.pop("timeout", None)
+        return _in_process_client().request(method, path, **kwargs)
+    kwargs["timeout"] = max(float(kwargs.get("timeout") or 0), API_TIMEOUT)
+    return httpx.request(method, f"{API_URL}{path}", **kwargs)
 
 
 def send_preview_alert(text: str, channel: str) -> list[str]:
@@ -82,7 +134,7 @@ def get_json(path: str) -> list[dict] | dict:
     """Fetch a JSON answer from the API (cached for a minute), or sample data in demo mode."""
     if DEMO_MODE:
         return demo_get(path)
-    response = httpx.get(f"{API_URL}{path}", timeout=15.0)
+    response = _http("GET", path)
     response.raise_for_status()
     return response.json()
 
@@ -98,7 +150,7 @@ def get_json_live(path: str) -> list[dict] | dict:
         if path.startswith("/api/v1/alerts"):
             return list(_preview_alerts())
         return demo_get(path)
-    response = httpx.get(f"{API_URL}{path}", timeout=15.0)
+    response = _http("GET", path)
     response.raise_for_status()
     return response.json()
 
@@ -128,7 +180,21 @@ def api_send(method: str, path: str, **kwargs):
             alert_id = path.rsplit("/", 1)[-1]
             st.session_state["preview_alerts"] = [a for a in _preview_alerts() if a["alert_id"] != alert_id]
         return DemoResponse({"checked": 0, "triggered": 0})
-    return httpx.request(method, f"{API_URL}{path}", **kwargs)
+    return _http(method, path, **kwargs)
+
+
+def wake_api() -> None:
+    """Wait once per visit for the API to answer, so a sleeping free-tier host has time to start."""
+    if DEMO_MODE or IN_PROCESS_API or st.session_state.get("api_awake"):
+        return
+    with st.spinner("Waking up the live price service. The first visit after a quiet spell takes up to a minute…"):
+        for _ in range(6):
+            try:
+                if httpx.get(f"{API_URL}/health", timeout=20.0).is_success:
+                    st.session_state["api_awake"] = True
+                    return
+            except httpx.HTTPError:
+                pass
 
 
 def build_flight_search_url(
@@ -210,8 +276,10 @@ def html(markup: str) -> None:
     st.markdown(" ".join(line.strip() for line in markup.splitlines() if line.strip()), unsafe_allow_html=True)
 
 
-def money(currency: str, value: float | str) -> str:
+def money(currency: str, value: float | str | None) -> str:
     # The API sends prices as decimal strings, so convert before formatting.
+    if value is None or (isinstance(value, float) and value != value):
+        return "n/a"
     return f"{currency} {float(value):,.0f}"
 
 
@@ -312,6 +380,7 @@ def trip_cost_figure(heatmap: dict) -> go.Figure:
 # ---------------------------------------------------------------------------------------
 # Header, destination picker and scene
 # ---------------------------------------------------------------------------------------
+wake_api()
 try:
     routes = get_json("/api/v1/routes")
 except (httpx.HTTPError, KeyError, ValueError) as exc:
@@ -644,7 +713,21 @@ with alerts_tab:
                     else:
                         st.success(f"Alert added. In the full app we'd message you when {when}.")
                 else:
-                    st.success(f"Done. We'll tell you if {when}.")
+                    created = resp.json()
+                    sent = [name.capitalize() for name in created.get("notified", [])]
+                    fare = created.get("current_price_usd")
+                    status = ""
+                    if fare is not None:
+                        fare = float(fare)
+                        status = (
+                            f" The latest fare is already ${fare:,.0f}, at or below your target."
+                            if fare <= a_target else
+                            f" The latest fare is ${fare:,.0f}, above your target."
+                        )
+                    if sent:
+                        st.success(f"Alert added and a message was sent to {' and '.join(sent)}.{status}")
+                    else:
+                        st.success(f"Done. We'll tell you if {when}.{status}")
 
         active = get_json_live("/api/v1/alerts?active_only=true")
         heading("Your alerts")

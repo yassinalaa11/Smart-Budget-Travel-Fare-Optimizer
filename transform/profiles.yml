@@ -6,8 +6,10 @@ smartfare:
       host: "{{ env_var('POSTGRES_HOST', 'postgres') }}"
       user: "{{ env_var('POSTGRES_USER', 'smartfare') }}"
       password: "{{ env_var('POSTGRES_PASSWORD') }}"
-      port: 5432
+      port: "{{ env_var('POSTGRES_PORT', '5432') | as_number }}"
       dbname: "{{ env_var('POSTGRES_DB', 'smartfare') }}"
+      # Cloud databases such as Neon need sslmode=require; local Docker uses the default.
+      sslmode: "{{ env_var('POSTGRES_SSLMODE', 'prefer') }}"
       schema: analytics
-      threads: 4
+      threads: "{{ env_var('DBT_THREADS', '4') | as_number }}"
       connect_timeout: 10

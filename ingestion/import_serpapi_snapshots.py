@@ -19,6 +19,7 @@ from typing import Any
 from uuid import uuid4
 
 import asyncpg
+from ingestion.db_url import asyncpg_dsn
 
 
 def parse_observed_at(value: str) -> datetime:
@@ -182,7 +183,7 @@ async def run(flights_path: Path, hotels_path: Path) -> None:
     database_url = os.getenv("DATABASE_URL", "")
     if not database_url:
         raise RuntimeError("DATABASE_URL is required")
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    database_url = asyncpg_dsn(database_url)
     pool = await asyncpg.create_pool(database_url)
     try:
         flight_counts = await import_rows(

@@ -15,9 +15,11 @@ import asyncpg
 
 from ingestion.clients.amadeus import AmadeusClient, ProviderResponse
 from ingestion.clients.mock import MockFlightClient
+from ingestion.clients.serpapi_flights import SerpApiFlightClient
 from ingestion.clients.travelpayouts import TravelpayoutsClient
 from ingestion.config import ROUTES, lead_time_days
 from ingestion.rate_limiter import ProviderLimit, QuotaExceeded, TokenBucketLimiter
+from ingestion.db_url import asyncpg_dsn
 
 
 @dataclass(frozen=True)
@@ -114,6 +116,45 @@ def build_month_matrix_queries(
                 )
                 if len(queries) >= max_requests:
                     return tuple(queries)
+    return tuple(queries)
+
+
+# Departure lead times sampled by the SerpApi collector, one per day in rotation.
+SERPAPI_LEAD_DAYS: tuple[int, ...] = (21, 45, 14, 60, 30, 90)
+
+
+def build_serpapi_queries(
+    observed_on: date,
+    *,
+    max_requests: int = 2,
+    routes: Iterable[dict[str, str]] = ROUTES,
+    stay_nights: int = 7,
+) -> tuple[FlightQuery, ...]:
+    """One week-long round trip per route, rotating routes and lead times day by day.
+
+    Each Google Flights search costs a SerpApi credit and returns every itinerary for that
+    date pair, so a small daily budget still covers all routes within a week or two.
+    """
+    if max_requests <= 0:
+        return ()
+    route_list = list(routes)
+    if not route_list:
+        return ()
+    day = observed_on.toordinal()
+    start = (day * max_requests) % len(route_list)
+    lead = SERPAPI_LEAD_DAYS[day % len(SERPAPI_LEAD_DAYS)]
+    queries: list[FlightQuery] = []
+    for offset in range(min(max_requests, len(route_list))):
+        route = route_list[(start + offset) % len(route_list)]
+        departure = observed_on + timedelta(days=lead)
+        queries.append(
+            FlightQuery(
+                origin=route["origin"],
+                destination=route["destination"],
+                departure_date=departure,
+                return_date=departure + timedelta(days=stay_nights),
+            )
+        )
     return tuple(queries)
 
 
@@ -292,7 +333,7 @@ async def run_collection(*, dag_run_id: str | None = None) -> tuple[int, int]:
     if not database_url:
         raise RuntimeError("Set DATABASE_URL before running the collector")
     # The FastAPI service uses SQLAlchemy's async URL scheme; asyncpg uses the plain scheme.
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    database_url = asyncpg_dsn(database_url)
     max_requests = int(os.getenv("SMARTFARE_MAX_REQUESTS_PER_RUN", "25"))
     provider = os.getenv("SMARTFARE_PROVIDER", "mock").strip().lower()
     if provider == "mock":
@@ -315,9 +356,15 @@ async def run_collection(*, dag_run_id: str | None = None) -> tuple[int, int]:
         # Travelpayouts quota depends on the account; cap each run via the
         # existing SMARTFARE_MAX_REQUESTS_PER_RUN setting instead.
         monthly_quota = None
+    elif provider == "serpapi":
+        if not os.getenv("SERPAPI_API_KEY"):
+            raise RuntimeError("SMARTFARE_PROVIDER=serpapi requires SERPAPI_API_KEY")
+        client = SerpApiFlightClient()
+        # Free SerpApi plans have a small monthly allowance shared with hotel searches.
+        monthly_quota = int(os.getenv("SERPAPI_MONTHLY_FLIGHT_SEARCHES", "70"))
     else:
         raise RuntimeError(
-            "SMARTFARE_PROVIDER must be 'mock', 'amadeus', or 'travelpayouts'"
+            "SMARTFARE_PROVIDER must be 'mock', 'amadeus', 'travelpayouts' or 'serpapi'"
         )
 
     pool = await asyncpg.create_pool(database_url)
@@ -338,7 +385,10 @@ async def run_collection(*, dag_run_id: str | None = None) -> tuple[int, int]:
             monthly_quota=monthly_quota,
         )
         today = datetime.now(timezone.utc).date()
-        query_builder = build_month_matrix_queries if provider == "travelpayouts" else build_queries
+        query_builder = {
+            "travelpayouts": build_month_matrix_queries,
+            "serpapi": build_serpapi_queries,
+        }.get(provider, build_queries)
         succeeded, failed = await collector.collect(
             query_builder(today, max_requests=max_requests)
         )

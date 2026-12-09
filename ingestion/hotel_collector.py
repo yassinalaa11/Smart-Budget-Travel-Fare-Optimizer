@@ -19,6 +19,7 @@ from ingestion.clients.hotels import (
 )
 from ingestion.config import HOTEL_MARKETS, lead_time_days
 from ingestion.rate_limiter import ProviderLimit, QuotaExceeded, TokenBucketLimiter
+from ingestion.db_url import asyncpg_dsn
 
 
 @dataclass(frozen=True)
@@ -213,7 +214,7 @@ async def run_hotel_collection(*, dag_run_id: str | None = None) -> tuple[int, i
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         raise RuntimeError("Set DATABASE_URL before running the hotel collector")
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    database_url = asyncpg_dsn(database_url)
 
     max_requests = int(os.getenv("SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN", "15"))
     provider_mode = os.getenv("SMARTFARE_HOTEL_PROVIDER", "mock").strip().lower()

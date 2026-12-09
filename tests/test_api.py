@@ -185,7 +185,7 @@ def test_price_alerts_crud_endpoints(
     conn = FakeConnection(
         fetchrow_results=[alert_row],
         fetch_results=[[alert_row]],
-        fetchval_results=[alert_id],
+        fetchval_results=["Dubai", alert_id],
     )
     with _make_client(monkeypatch, FakePool(conn), trained_artifacts_dir) as client:
         created = client.post(
@@ -229,3 +229,65 @@ def test_trip_heatmap_combines_flight_and_hotel_usd(
         assert len(data["cells"]) == 2
         assert data["cells"][0]["total_trip_usd"] == round(193.42 + 68.62 * 3, 2)
         assert data["cells"][1]["total_trip_usd"] == round(193.42 + 68.62 * 5, 2)
+
+
+def test_creating_alert_sends_confirmation_with_current_fare(
+    monkeypatch: pytest.MonkeyPatch,
+    trained_artifacts_dir: Path,
+) -> None:
+    import api.routers.alerts as alerts_router
+
+    alert_id = uuid4()
+    alert_row = {
+        "alert_id": alert_id,
+        "route_id": "CAI-DXB",
+        "departure_date": date(2027, 1, 14),
+        "return_date": None,
+        "target_price_usd": Decimal("250.00"),
+        "channel": "telegram",
+        "contact": None,
+        "is_active": True,
+        "created_at": datetime.now(timezone.utc),
+        "last_checked_at": None,
+        "last_triggered_at": None,
+        "last_observed_price_usd": None,
+        "trigger_count": 0,
+    }
+    fare_row = {"departure_date": date(2027, 1, 14), "price_usd": Decimal("231.40")}
+    sent: list[tuple[str, str]] = []
+
+    async def fake_send_message(text: str, channel: str = "all") -> dict[str, bool]:
+        sent.append((text, channel))
+        return {"slack": False, "telegram": True}
+
+    monkeypatch.setattr(alerts_router, "send_message", fake_send_message)
+    conn = FakeConnection(fetchrow_results=[alert_row, fare_row], fetchval_results=["Dubai"])
+    with _make_client(monkeypatch, FakePool(conn), trained_artifacts_dir) as client:
+        created = client.post(
+            "/api/v1/alerts",
+            json={"route_id": "CAI-DXB", "departure_date": "2027-01-14", "target_price_usd": 250, "channel": "telegram"},
+        )
+    assert created.status_code == 201
+    body = created.json()
+    assert body["notified"] == ["telegram"]
+    assert Decimal(body["current_price_usd"]) == Decimal("231.40")
+    assert len(sent) == 1
+    text, channel = sent[0]
+    assert channel == "telegram"
+    assert "Cairo to Dubai" in text and "$231" in text and "at or below your target" in text
+
+
+def test_asyncpg_dsn_and_dbt_env_handle_cloud_urls() -> None:
+    from ingestion.db_url import asyncpg_dsn, dbt_env_from_database_url
+
+    url = "postgresql+asyncpg://user:p%40ss@ep-x.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    assert asyncpg_dsn(url) == "postgresql://user:p%40ss@ep-x.eu-central-1.aws.neon.tech/neondb?sslmode=require"
+    env = dbt_env_from_database_url(url)
+    assert env == {
+        "POSTGRES_HOST": "ep-x.eu-central-1.aws.neon.tech",
+        "POSTGRES_PORT": "5432",
+        "POSTGRES_USER": "user",
+        "POSTGRES_PASSWORD": "p@ss",
+        "POSTGRES_DB": "neondb",
+        "POSTGRES_SSLMODE": "require",
+    }

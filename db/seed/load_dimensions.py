@@ -68,7 +68,12 @@ async def load() -> None:
     database_url = os.getenv("DATABASE_URL", "")
     if not database_url:
         raise RuntimeError("DATABASE_URL is required")
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    try:
+        from ingestion.db_url import asyncpg_dsn
+    except ImportError:  # running from a checkout without the package installed
+        database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    else:
+        database_url = asyncpg_dsn(database_url)
     routes = route_records()
     hotels = hotel_records()
     calendar = calendar_records()
