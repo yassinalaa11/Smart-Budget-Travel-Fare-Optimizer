@@ -35,13 +35,13 @@ from ml.features import (
 DATA_DIR = Path(
     os.getenv(
         "SMARTFARE_DATA_DIR",
-        "/app/data" if Path("/app/data").exists() else Path(__file__).resolve().parent.parent / "data",
+        "/app/data" if os.path.isdir("/app/data") else Path(__file__).resolve().parent.parent / "data",
     )
 )
 ARTIFACTS_DIR = Path(
     os.getenv(
         "SMARTFARE_ARTIFACTS_DIR",
-        "/app/artifacts" if Path("/app/artifacts").exists() else Path(__file__).resolve().parent.parent / "artifacts",
+        "/app/artifacts" if os.path.isdir("/app/artifacts") else Path(__file__).resolve().parent.parent / "artifacts",
     )
 )
 
