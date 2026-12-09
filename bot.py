@@ -175,13 +175,17 @@ Question: {question}""")
             for attempt in range(3):
                 try:
                     ans = client.models.generate_content(model=MODEL, contents=f"""Answer the question using only this data. Be brief. Prices are in EGP.
-Write dates like "Tue 15 Dec". Do not say where the data comes from, how old it is, or whether it is synthetic: a note about that is added after your answer.
+Write dates like "Tue 15 Dec". Give only the answer itself: no notes, disclaimers or remarks about the data source (the bot adds its own note).
 Question: {question}
 Data: {data}""")
                     break
                 except errors.ServerError:
                     time.sleep(5 * (attempt + 1))
             reply = ans.text[:3000]
+            # the bot adds the data-source note itself, so drop any the model wrote
+            reply = chr(10).join(ln for ln in reply.splitlines()
+                                 if not ln.strip() or ("synthetic" not in ln.lower() and "snapshot" not in ln.lower()
+                                                       and ln.strip(" *-_"))).strip()
             if "history" in query.lower():
                 reply += chr(10) + chr(10) + "Note: trends come from synthetic (generated) history data, not real fares."
             elif data:
