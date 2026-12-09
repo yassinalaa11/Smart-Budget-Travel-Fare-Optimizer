@@ -678,9 +678,9 @@ with alerts_tab:
         with st.form("create_alert_form"):
             a_dep = st.date_input("Travel date", value=date.today() + timedelta(days=30), min_value=date.today())
             a_target = st.number_input("Alert me at or below (USD)", min_value=10.0, max_value=5000.0, value=200.0, step=5.0)
-            # The hosted preview only offers Slack once a Slack webhook is configured in its secrets.
+            # Slack is offered only when a Slack webhook is configured for this installation.
             channel_options = list(CHANNELS)
-            if DEMO_MODE and not _setting("SLACK_WEBHOOK_URL"):
+            if not _setting("SLACK_WEBHOOK_URL"):
                 channel_options = ["Telegram"]
             a_channel = st.selectbox("Send it to", channel_options)
             where = "Slack or Telegram channel" if len(channel_options) > 1 else "Telegram chat"
