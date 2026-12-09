@@ -158,3 +158,16 @@ async def test_serpapi_flight_client_normalizes_google_flights_results() -> None
     offer = resp.payload["data"][0]
     assert offer["price"] == {"total": "312.00", "currency": "USD"}
     assert offer["return_date"] == "2027-01-12" and offer["stops"] == 0 and offer["airline"] == "EgyptAir"
+
+
+def test_serpapi_backfill_gives_each_route_several_dates() -> None:
+    from datetime import date
+
+    from ingestion.collector import build_serpapi_queries
+
+    queries = build_serpapi_queries(date(2026, 12, 9), max_requests=45, lead_days=(10, 30, 60))
+    assert len(queries) == 45
+    per_route: dict[str, set] = {}
+    for q in queries:
+        per_route.setdefault(q.destination, set()).add(q.departure_date)
+    assert len(per_route) == 15 and all(len(d) == 3 for d in per_route.values())
