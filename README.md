@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/smartfare-poster.png" alt="SmartFare project poster: Medallion data warehouse, ML forecasting, price alerts and affiliate tracking pipeline" width="900">
+  <img src="assets/smartfare-poster.png" alt="SmartFare project poster: Medallion data warehouse on Neon, daily GitHub Actions pipeline, ML forecasting, Telegram price alerts and Q&A bot" width="900">
 </p>
 
 # SmartFare — Smart Budget Travel & Fare Optimizer
