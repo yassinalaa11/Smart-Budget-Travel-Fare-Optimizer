@@ -13,6 +13,18 @@ on:
         description: "Only rebuild the warehouse and check alerts (no provider calls)"
         type: boolean
         default: false
+      flight_searches:
+        description: "Flight searches this run (blank = daily default)"
+        type: string
+        default: ""
+      flight_lead_days:
+        description: "Days ahead to search, comma-separated, e.g. 10,30,60 (blank = daily rotation)"
+        type: string
+        default: ""
+      hotel_searches:
+        description: "Hotel searches this run (blank = daily default)"
+        type: string
+        default: ""
   push:
     # Lets the pipeline be run from the review branch before it is merged.
     branches: ["full-pipeline-cloud"]
@@ -44,9 +56,10 @@ jobs:
       SMARTFARE_HOTEL_PROVIDER: ${{ vars.SMARTFARE_HOTEL_PROVIDER || (secrets.SERPAPI_API_KEY != '' && 'serpapi') || 'mock' }}
       # SerpApi's free plan allows about 100 searches a month, shared by flights and hotels:
       # daily 2 flight + 1 hotel searches (~90/month).
-      SMARTFARE_MAX_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_REQUESTS_PER_RUN || (secrets.TRAVELPAYOUTS_TOKEN != '' && '25') || '2' }}
-      SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN || '1' }}
-      SERPAPI_MONTHLY_FLIGHT_SEARCHES: ${{ vars.SERPAPI_MONTHLY_FLIGHT_SEARCHES || '70' }}
+      SMARTFARE_MAX_REQUESTS_PER_RUN: ${{ inputs.flight_searches || vars.SMARTFARE_MAX_REQUESTS_PER_RUN || (secrets.TRAVELPAYOUTS_TOKEN != '' && '25') || '2' }}
+      SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN: ${{ inputs.hotel_searches || vars.SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN || '1' }}
+      SERPAPI_LEAD_DAYS: ${{ inputs.flight_lead_days }}
+      SERPAPI_MONTHLY_FLIGHT_SEARCHES: ${{ vars.SERPAPI_MONTHLY_FLIGHT_SEARCHES || '150' }}
       DBT_THREADS: "2"
     steps:
       - name: Check that the database secret is set

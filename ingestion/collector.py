@@ -129,6 +129,7 @@ def build_serpapi_queries(
     max_requests: int = 2,
     routes: Iterable[dict[str, str]] = ROUTES,
     stay_nights: int = 7,
+    lead_days: Iterable[int] | None = None,
 ) -> tuple[FlightQuery, ...]:
     """One week-long round trip per route, rotating routes and lead times day by day.
 
@@ -142,20 +143,42 @@ def build_serpapi_queries(
         return ()
     day = observed_on.toordinal()
     start = (day * max_requests) % len(route_list)
-    lead = SERPAPI_LEAD_DAYS[day % len(SERPAPI_LEAD_DAYS)]
+    route_list = route_list[start:] + route_list[:start]
+    leads = tuple(lead_days) if lead_days else (SERPAPI_LEAD_DAYS[day % len(SERPAPI_LEAD_DAYS)],)
     queries: list[FlightQuery] = []
-    for offset in range(min(max_requests, len(route_list))):
-        route = route_list[(start + offset) % len(route_list)]
-        departure = observed_on + timedelta(days=lead)
-        queries.append(
-            FlightQuery(
-                origin=route["origin"],
-                destination=route["destination"],
-                departure_date=departure,
-                return_date=departure + timedelta(days=stay_nights),
+    # Route-major order: with several lead times each route gets all its dates before the next.
+    for route in route_list:
+        for lead in leads:
+            departure = observed_on + timedelta(days=lead)
+            queries.append(
+                FlightQuery(
+                    origin=route["origin"],
+                    destination=route["destination"],
+                    departure_date=departure,
+                    return_date=departure + timedelta(days=stay_nights),
+                )
             )
-        )
+            if len(queries) >= max_requests:
+                return tuple(queries)
     return tuple(queries)
+
+
+def serpapi_searches_left(api_key: str) -> int | None:
+    """Searches left on the SerpApi account this month (the account API is free to call)."""
+    import httpx
+
+    try:
+        response = httpx.get("https://serpapi.com/account.json", params={"api_key": api_key}, timeout=20.0)
+        response.raise_for_status()
+        left = response.json().get("total_searches_left")
+        return int(left) if left is not None else None
+    except (httpx.HTTPError, ValueError, TypeError):
+        return None
+
+
+def _env_lead_days() -> tuple[int, ...]:
+    raw = os.getenv("SERPAPI_LEAD_DAYS", "").replace(" ", "")
+    return tuple(int(part) for part in raw.split(",") if part)
 
 
 class Collector:
@@ -361,7 +384,12 @@ async def run_collection(*, dag_run_id: str | None = None) -> tuple[int, int]:
             raise RuntimeError("SMARTFARE_PROVIDER=serpapi requires SERPAPI_API_KEY")
         client = SerpApiFlightClient()
         # Free SerpApi plans have a small monthly allowance shared with hotel searches.
-        monthly_quota = int(os.getenv("SERPAPI_MONTHLY_FLIGHT_SEARCHES", "70"))
+        monthly_quota = int(os.getenv("SERPAPI_MONTHLY_FLIGHT_SEARCHES", "150"))
+        left = serpapi_searches_left(os.environ["SERPAPI_API_KEY"])
+        reserve = int(os.getenv("SERPAPI_RESERVE_SEARCHES", "15"))
+        print(f"SerpApi searches left this month: {left if left is not None else 'unknown'}", flush=True)
+        if left is not None:
+            max_requests = max(0, min(max_requests, left - reserve))
     else:
         raise RuntimeError(
             "SMARTFARE_PROVIDER must be 'mock', 'amadeus', 'travelpayouts' or 'serpapi'"
@@ -389,9 +417,11 @@ async def run_collection(*, dag_run_id: str | None = None) -> tuple[int, int]:
             "travelpayouts": build_month_matrix_queries,
             "serpapi": build_serpapi_queries,
         }.get(provider, build_queries)
-        succeeded, failed = await collector.collect(
-            query_builder(today, max_requests=max_requests)
-        )
+        if provider == "serpapi":
+            queries = build_serpapi_queries(today, max_requests=max_requests, lead_days=_env_lead_days())
+        else:
+            queries = query_builder(today, max_requests=max_requests)
+        succeeded, failed = await collector.collect(queries)
         return succeeded, failed
     finally:
         await client.close()
