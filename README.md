@@ -30,7 +30,7 @@ The project was built by **Team 1** for the **DEPI (Digital Egypt Pioneers Initi
 | Orchestration | Cloud: GitHub Actions daily pipeline at 4 AM Cairo time (ingest, dbt, alerts, training). Local: Prefect daily ingest and weekly training |
 | API | FastAPI with recommendation, booking-curve, heatmap, alerts and affiliate endpoints |
 | Dashboard | Streamlit, 5 tabs: Plan your trip, Flight deals, Hotel deals, Price history, Price alerts |
-| Alerts | Telegram for price drops and pipeline failures; Slack only when a webhook is configured |
+| Alerts & Q&A | One Telegram bot, SmartFare Helper: price-drop alerts plus Gemini travel Q&A; Slack only when a webhook is configured |
 | Hosting | Streamlit Community Cloud + Neon + GitHub Actions, all on free plans |
 | Local stack | 5 Docker services: `postgres`, `prefect`, `api`, `ingestion-runner`, `streamlit` |
 | Quality | dbt tests, pytest suite, Ruff, GitHub Actions CI |
@@ -185,7 +185,7 @@ Smart-Budget-Travel-Fare-Optimizer/
 ├─ notebooks/               SerpApi live snapshot collection
 ├─ tests/                   ingestion, API and ML tests
 ├─ .github/workflows/       CI (Ruff, pytest, dbt parse) and the daily pipeline
-├─ bot.py                   optional Telegram Q&A bot (Gemini + DuckDB)
+├─ bot.py                   SmartFare Helper Q&A (Gemini + DuckDB)
 ├─ requirements-bot.txt     packages for the Q&A bot
 ├─ docker-compose.yml
 ├─ Dockerfile
@@ -270,13 +270,22 @@ Full interactive docs at <http://localhost:8000/docs>.
 | Backend | FastAPI, Uvicorn, Pydantic, asyncpg |
 | Frontend | Streamlit, Plotly |
 | Alerts | Telegram Bot API, Slack webhooks (optional) |
-| Q&A bot | Gemini + DuckDB (optional `bot.py`) |
+| Q&A bot | Gemini + DuckDB (`bot.py`) |
 | Testing & CI | pytest, Ruff, dbt tests, GitHub Actions |
 | Deployment | Streamlit Community Cloud, Neon, GitHub Actions, Docker Compose (local) |
 
 ---
 
-## Optional: Telegram Q&A bot
+## Telegram bot: SmartFare Helper
+
+One Telegram bot, **SmartFare Helper** ([@smartfare_alerts_bot](https://t.me/smartfare_alerts_bot)), does two jobs:
+
+1. **Price alerts.** It delivers the alert messages from the site and the daily pipeline when a fare reaches your target.
+2. **Travel Q&A.** It answers plain-language questions about flights and hotels from Cairo.
+
+To use one bot for both, set the same token as `TELEGRAM_BOT_TOKEN` (alerts) and `QA_BOT_TELEGRAM_TOKEN` (Q&A).
+
+### Q&A
 
 `bot.py` answers plain-language questions about the project's flight and hotel CSVs. Gemini turns the question into read-only DuckDB SQL, the bot runs it and replies with the answer. It reads the base snapshot plus every dated file in `data/snapshots/`, and the 3-year history files for trend questions. Snapshot answers say which day the prices were seen and include booking links; answers from the history files say they are synthetic.
 
@@ -362,4 +371,4 @@ Built for the DEPI (Digital Egypt Pioneers Initiative) graduation project.
 - Cloud warehouse: Neon PostgreSQL. Scheduling: GitHub Actions. Hosting: Streamlit Community Cloud.
 - Exchange rates: open.er-api.com.
 - Booking search links: Aviasales, Google Flights, Skyscanner.
-- AI for the optional Q&A bot: Google Gemini.
+- AI for the SmartFare Helper Q&A: Google Gemini.
