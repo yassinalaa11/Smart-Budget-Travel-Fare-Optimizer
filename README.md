@@ -196,12 +196,23 @@ Smart-Budget-Travel-Fare-Optimizer/
 ├─ docs/                    project documents
 │  ├─ WAREHOUSE_DESIGN.md   schema details
 │  ├─ INSTRUCTOR_DEMO.md    live demo walkthrough
+│  ├─ SmartFare Defense Slides.pptx   defense presentation
 │  └─ *.pdf                 Requirements Gathering, Literature Review, Project Planning & Management
-├─ assets/                  project poster
+├─ assets/                  project infographic
 └─ README.md
 ```
 
-The project documents ([Requirements Gathering](<docs/Requirements Gathering - Smart Budget Travel & Fare Optimizer.pdf>), [Literature Review](<docs/Literature Review - Smart Budget Travel & Fare Optimizer.pdf>), [Project Planning & Management](<docs/Project Planning & Management - Smart Budget Travel & Fare Optimizer.pdf>)) are in [`docs/`](docs/).
+### Project documents
+
+| Document | File |
+| --- | --- |
+| Defense presentation (14 slides, PowerPoint) | [`docs/SmartFare Defense Slides.pptx`](<docs/SmartFare Defense Slides.pptx>) |
+| Project infographic | [`assets/smartfare-poster.png`](assets/smartfare-poster.png) |
+| Requirements Gathering | [`docs/Requirements Gathering - Smart Budget Travel & Fare Optimizer.pdf`](<docs/Requirements Gathering - Smart Budget Travel & Fare Optimizer.pdf>) |
+| Literature Review | [`docs/Literature Review - Smart Budget Travel & Fare Optimizer.pdf`](<docs/Literature Review - Smart Budget Travel & Fare Optimizer.pdf>) |
+| Project Planning & Management | [`docs/Project Planning & Management - Smart Budget Travel & Fare Optimizer.pdf`](<docs/Project Planning & Management - Smart Budget Travel & Fare Optimizer.pdf>) |
+| Warehouse design | [`docs/WAREHOUSE_DESIGN.md`](docs/WAREHOUSE_DESIGN.md) |
+| Live demo walkthrough | [`docs/INSTRUCTOR_DEMO.md`](docs/INSTRUCTOR_DEMO.md) |
 
 ---
 
