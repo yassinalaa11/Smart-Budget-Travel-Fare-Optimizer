@@ -4,9 +4,12 @@
 
 # SmartFare — Smart Budget Travel & Fare Optimizer
 
-## Live site
+## Try it live
 
-**<https://smartfare.streamlit.app>**
+| | Link |
+| --- | --- |
+| **Live site** | **<https://smartfare.streamlit.app>** |
+| **Telegram bot** (SmartFare Helper) | **<https://t.me/smartfare_alerts_bot>** |
 
 > The live site runs on **real data**. Every day at **4 AM Cairo time** (02:00 UTC) a GitHub Actions pipeline collects Google Flights and Google Hotels prices through SerpApi, loads them into a **Neon PostgreSQL** warehouse, rebuilds it with dbt, checks price alerts and retrains the models. The Streamlit site runs the FastAPI service in-process and reads the warehouse directly. Creating a price alert sends a real Telegram message. See [How the live site runs](#how-the-live-site-runs). The same stack runs locally with Docker Compose.
 
@@ -23,15 +26,15 @@ The project was built by **Team 1** for the **DEPI (Digital Egypt Pioneers Initi
 | Origin | Cairo (CAI) |
 | Routes | 15 seeded Cairo routes (London, Paris, Frankfurt, Rome, Istanbul, Athens, Dubai, Doha, Abu Dhabi, Jeddah, Riyadh, Amman, New York, Toronto, Mumbai) |
 | Live data | Daily SerpApi Google Flights + Google Hotels collection into the cloud warehouse |
-| Real snapshots | SerpApi snapshots for 12 destinations: the base files (~475 flight rows, ~240 hotel rows) plus the 6 Dec 2026 snapshot (~1,400 flight rows, ~710 hotel rows) |
+| Real data | Real SerpApi Google Flights and Google Hotels prices for 12 destinations: the base files (~475 flight rows, ~240 hotel rows) plus the 6 Dec 2026 snapshot (~1,400 flight rows, ~710 hotel rows) |
 | Historical data | 3-year synthetic series, ~89.9K flight rows + ~89.9K hotel rows (flagged `is_synthetic`) |
 | Warehouse | PostgreSQL Medallion (Neon in the cloud, Docker locally): partitioned Bronze raw JSON, dbt Silver dedup & QA, dbt Gold star schema |
 | ML | Fare-drop classifier + p10/p50/p90 quantile regressors, leakage-free backtest, per-route promotion gate |
 | Orchestration | Cloud: GitHub Actions daily pipeline at 4 AM Cairo time (ingest, dbt, alerts, training). Local: Prefect daily ingest and weekly training |
 | API | FastAPI with recommendation, booking-curve, heatmap, alerts and affiliate endpoints |
 | Dashboard | Streamlit, 5 tabs: Plan your trip, Flight deals, Hotel deals, Price history, Price alerts |
-| Alerts & Q&A | One Telegram bot, SmartFare Helper: price-drop alerts plus Gemini travel Q&A; Slack only when a webhook is configured |
-| Hosting | Streamlit Community Cloud + Neon + GitHub Actions, all on free plans |
+| Alerts & Q&A | One Telegram bot, [SmartFare Helper](https://t.me/smartfare_alerts_bot): price-drop alerts plus Gemini travel Q&A; Slack only when a webhook is configured |
+| Hosting | [smartfare.streamlit.app](https://smartfare.streamlit.app) on Streamlit Community Cloud + Neon + GitHub Actions, all on free plans |
 | Local stack | 5 Docker services: `postgres`, `prefect`, `api`, `ingestion-runner`, `streamlit` |
 | Quality | dbt tests, pytest suite, Ruff, GitHub Actions CI |
 
