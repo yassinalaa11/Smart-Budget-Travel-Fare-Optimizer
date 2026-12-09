@@ -157,7 +157,7 @@ docker compose exec api ruff check api dashboard ingestion ml tests
 docker compose exec api pytest -v
 ```
 
-A step-by-step presentation script is in [`INSTRUCTOR_DEMO.md`](INSTRUCTOR_DEMO.md).
+A step-by-step presentation script is in [`docs/INSTRUCTOR_DEMO.md`](docs/INSTRUCTOR_DEMO.md).
 
 ---
 
@@ -193,12 +193,15 @@ Smart-Budget-Travel-Fare-Optimizer/
 ├─ docker-compose.yml
 ├─ Dockerfile
 ├─ pyproject.toml
-├─ WAREHOUSE_DESIGN.md      schema details
-├─ INSTRUCTOR_DEMO.md       live demo walkthrough
+├─ docs/                    project documents
+│  ├─ WAREHOUSE_DESIGN.md   schema details
+│  ├─ INSTRUCTOR_DEMO.md    live demo walkthrough
+│  └─ *.pdf                 Requirements Gathering, Literature Review, Project Planning & Management
+├─ assets/                  project poster
 └─ README.md
 ```
 
-The project documents (Requirements Gathering, Literature Review, Project Planning & Management) are the PDFs in the repository root.
+The project documents ([Requirements Gathering](<docs/Requirements Gathering - Smart Budget Travel & Fare Optimizer.pdf>), [Literature Review](<docs/Literature Review - Smart Budget Travel & Fare Optimizer.pdf>), [Project Planning & Management](<docs/Project Planning & Management - Smart Budget Travel & Fare Optimizer.pdf>)) are in [`docs/`](docs/).
 
 ---
 
@@ -222,7 +225,7 @@ Data quality rules enforced in the warehouse:
 - dbt tests must pass before the Gold layer is used;
 - synthetic rows are flagged and never presented as live market prices.
 
-More detail: [`WAREHOUSE_DESIGN.md`](WAREHOUSE_DESIGN.md).
+More detail: [`docs/WAREHOUSE_DESIGN.md`](docs/WAREHOUSE_DESIGN.md).
 
 ---
 
