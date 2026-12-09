@@ -1,4 +1,4 @@
-import os, time, requests, duckdb
+import os, glob, time, requests, duckdb
 from datetime import date
 from urllib.parse import urlencode
 from google import genai
@@ -37,16 +37,23 @@ print("using model:", MODEL)
 
 # --- load the repo's CSVs into an in-memory DuckDB, then lock file access ---
 con = duckdb.connect()
+# flights/hotels: the base snapshot plus every newer one in data/snapshots/,
+# keeping only the newest price seen for each flight or hotel stay
 files = {
-    "flights": "cai_international_flights.csv",
-    "hotels": "destination_hotels.csv",
-    "flights_history": "historical_flights_3yrs.csv",
-    "hotels_history": "historical_hotels_3yrs.csv",
+    "flights": (["cai_international_flights.csv", "snapshots/cai_flights_*.csv"],
+                "destination, flight_date, airline, flight_number, departure_time"),
+    "hotels": (["destination_hotels.csv", "snapshots/dest_hotels_*.csv"], "name, city, check_in, check_out"),
+    "flights_history": (["historical_flights_3yrs.csv"], None),
+    "hotels_history": (["historical_hotels_3yrs.csv"], None),
 }
 schema_txt = ""
-for tbl, fname in files.items():
-    path = os.path.join(DATA_DIR, fname).replace(chr(92), "/")
-    con.execute(f"CREATE TABLE {tbl} AS SELECT * FROM read_csv_auto('{path}')")
+for tbl, (fnames, key) in files.items():
+    paths = [os.path.join(DATA_DIR, f).replace(chr(92), "/") for f in fnames]
+    paths = [p for p in paths if "*" not in p or glob.glob(p)]
+    src = f"read_csv_auto({paths}, union_by_name=true)"
+    if key:
+        src += f" QUALIFY row_number() OVER (PARTITION BY {key} ORDER BY collected_at DESC) = 1"
+    con.execute(f"CREATE TABLE {tbl} AS SELECT * FROM {src}")
     cols = ", ".join(f"{r[0]} {r[1]}" for r in con.execute(f"DESCRIBE {tbl}").fetchall())
     schema_txt += f"{tbl}({cols})" + chr(10)
 con.execute("SET enable_external_access=false")  # generated SQL can no longer read files
@@ -57,6 +64,12 @@ print("flight snapshot collected on", snap)
 
 # --- telegram loop ---
 api = f"https://api.telegram.org/bot{TG_TOKEN}"
+
+
+def nice(iso, year=False):
+    """2026-12-15 -> 'Tue 15 Dec' (or 'Tue 15 Dec 2026')."""
+    d = date.fromisoformat(str(iso)[:10])
+    return f"{d:%a} {d.day} {d:%b}" + (f" {d.year}" if year else "")
 
 
 def send(chat_id, text):
@@ -135,11 +148,11 @@ while True:
 Tables:
 {schema_txt}
 Notes:
-- flights: REAL Google Flights snapshot from Cairo (CAI), collected {snap}. Prices are in EGP (price_egp).
-- hotels: REAL Google Hotels snapshot, EGP. total_price_egp is for the whole stay (check_in to check_out).
+- flights: REAL Google Flights snapshots from Cairo (CAI); collected_at is when each price was seen (newest {snap}). Prices are in EGP (price_egp).
+- hotels: REAL Google Hotels snapshots, EGP. total_price_egp is for the whole stay (check_in to check_out).
 - flights_history and hotels_history: SYNTHETIC 3-year data, only for price-trend questions. Never use them for current prices.
 - Today is {today}. For flight questions use the flights table and keep only flight_date >= '{today}' unless asked otherwise.
-- When returning flights always SELECT destination and flight_date. When returning hotels always SELECT name and city.
+- When returning flights always SELECT destination, flight_date and collected_at. When returning hotels always SELECT name, city and collected_at.
 Conversation so far (oldest first):
 {hist_txt}
 If the question refers to earlier messages (it, that, there, the cheapest one), resolve it using the conversation and the earlier SQL.
@@ -162,13 +175,19 @@ Question: {question}""")
             for attempt in range(3):
                 try:
                     ans = client.models.generate_content(model=MODEL, contents=f"""Answer the question using only this data. Be brief. Prices are in EGP.
-If the data came from a history table, say it is synthetic. Flight prices come from a snapshot taken on {snap}, so they may have changed.
+Write dates like "Tue 15 Dec". Do not say where the data comes from, how old it is, or whether it is synthetic: a note about that is added after your answer.
 Question: {question}
 Data: {data}""")
                     break
                 except errors.ServerError:
                     time.sleep(5 * (attempt + 1))
             reply = ans.text[:3000]
+            if "history" in query.lower():
+                reply += chr(10) + chr(10) + "Note: trends come from synthetic (generated) history data, not real fares."
+            elif data:
+                seen_on = max((str(r["collected_at"])[:10] for r in data if r.get("collected_at")), default=snap)
+                source = "Google Hotels" if any(r.get("name") for r in data) and not any(r.get("flight_date") for r in data) else "Google Flights"
+                reply += chr(10) + chr(10) + f"Price from a {source} snapshot on {nice(seen_on, year=True)}; it may have changed."
             history.setdefault(uid, []).append({"q": question, "sql": query, "a": reply[:500]})
             history[uid] = history[uid][-4:]
 
@@ -182,7 +201,7 @@ Data: {data}""")
                         seen.add((dest, fdate))
                         orig = row.get("origin") or "CAI"
                         d = date.fromisoformat(fdate)
-                        links.append(f"Flights {orig} to {dest} on {fdate}")
+                        links.append(f"Flights {orig} to {dest} on {nice(fdate)}")
                         links.append("Google Flights: https://www.google.com/travel/flights?" + urlencode({"q": f"Flights from {orig} to {dest} on {fdate}"}))
                         links.append(f"Skyscanner: https://www.skyscanner.com/transport/flights/{orig.lower()}/{dest.lower()}/{d:%y%m%d}/")
                         links.append(f"Aviasales: https://www.aviasales.com/search/{orig}{d:%d%m}{dest}1")
