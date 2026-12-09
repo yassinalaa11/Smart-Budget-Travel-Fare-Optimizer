@@ -18,6 +18,7 @@ from ingestion.clients.mock import MockFlightClient
 from ingestion.clients.travelpayouts import TravelpayoutsClient
 from ingestion.config import ROUTES, lead_time_days
 from ingestion.rate_limiter import ProviderLimit, QuotaExceeded, TokenBucketLimiter
+from ingestion.db_url import asyncpg_dsn
 
 
 @dataclass(frozen=True)
@@ -292,7 +293,7 @@ async def run_collection(*, dag_run_id: str | None = None) -> tuple[int, int]:
     if not database_url:
         raise RuntimeError("Set DATABASE_URL before running the collector")
     # The FastAPI service uses SQLAlchemy's async URL scheme; asyncpg uses the plain scheme.
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    database_url = asyncpg_dsn(database_url)
     max_requests = int(os.getenv("SMARTFARE_MAX_REQUESTS_PER_RUN", "25"))
     provider = os.getenv("SMARTFARE_PROVIDER", "mock").strip().lower()
     if provider == "mock":

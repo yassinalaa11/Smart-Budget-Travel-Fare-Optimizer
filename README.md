@@ -8,7 +8,7 @@
 
 **<https://smartfare.streamlit.app>**
 
-> Note: The public demo runs the Streamlit dashboard on **sample data**, so its prices are not live fares and the fare-drop estimates are hidden. **Price alerts work in the demo:** creating one sends a real Telegram message, and the alert is kept for your visit. The full pipeline runs locally with Docker Compose.
+> The public site runs on the **full pipeline**: a daily GitHub Actions job collects fares and FX rates into a cloud PostgreSQL warehouse, rebuilds it with dbt and checks price alerts, and the site reads it through the FastAPI service. Creating a price alert sends a real Telegram message. See [Running the public site on the full pipeline](#running-the-public-site-on-the-full-pipeline). The same stack runs locally with Docker Compose.
 
 **SmartFare** analyzes flight and hotel prices from **Cairo** to popular international destinations and helps travelers decide **where to go, when to travel and when to book**. Behind the dashboard sits a complete data-engineering pipeline: automated ingestion with Prefect, a **Bronze → Silver → Gold** PostgreSQL warehouse built with dbt, ML fare-drop forecasting with a model registry, a FastAPI service and a five-tab Streamlit app.
 
@@ -304,7 +304,25 @@ The dashboard can be hosted on [Streamlit Community Cloud](https://share.streaml
 
 3. Deploy. Packages come from `dashboard/requirements.txt`. Keep these values in Streamlit's secrets, never in the repository.
 
-To show live warehouse results instead, deploy the API and database separately and point the dashboard at the API URL.
+## Running the public site on the full pipeline
+
+Everything runs on free plans; nothing needs a server of your own.
+
+| Part | Where it runs | What it does |
+| --- | --- | --- |
+| Warehouse | [Neon](https://neon.com) PostgreSQL (free) | Bronze, Silver and Gold schemas, alerts and click events |
+| Pipeline | GitHub Actions, [`daily-pipeline.yml`](.github/workflows/daily-pipeline.yml), daily at 02:00 UTC | Partitions, FX rates, flight and hotel collectors, `dbt run` + `dbt test`, price-drop alert check (`python -m ingestion.run_pipeline`) |
+| API | [Render](https://render.com) free web service, [`render.yaml`](render.yaml) | FastAPI; trains the models at each deploy (weekly redeploy from the pipeline) |
+| Site | Streamlit Community Cloud | Reads the API through `SMARTFARE_API_URL` |
+
+Set-up, once:
+
+1. **Database.** Create a Neon project in the Frankfurt region and copy its connection string.
+2. **GitHub.** In the repository's *Settings → Secrets and variables → Actions*, add the secrets `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and, for live prices, `TRAVELPAYOUTS_TOKEN` and `SERPAPI_API_KEY` (optional: `SLACK_WEBHOOK_URL`, `RENDER_DEPLOY_HOOK_URL`). Then run **SmartFare daily pipeline** once from the Actions tab; it creates the tables, loads the dimensions and the SerpApi snapshots, collects and builds the warehouse. Without provider keys the collectors run in `mock` mode.
+3. **API.** In Render choose *New → Blueprint*, pick this repository and fill in `DATABASE_URL`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Add the service URL as the repository **variable** `SMARTFARE_API_URL` (used by the keep-awake ping and the booking links in alerts).
+4. **Site.** In the Streamlit app's secrets, remove `SMARTFARE_DEMO` and add `SMARTFARE_API_URL = "https://<your-service>.onrender.com"`.
+
+Render's free services sleep after 15 idle minutes; [`keep-api-warm.yml`](.github/workflows/keep-api-warm.yml) pings the API during the day, and the site waits for it to wake otherwise. To go back to sample data, set `SMARTFARE_DEMO = "1"` again.
 
 ---
 
@@ -313,16 +331,16 @@ To show live warehouse results instead, deploy the API and database separately a
 - API keys, tokens and webhook URLs live only in `.env` or deployment secrets, never in code.
 - `.env`, `.streamlit/secrets.toml`, `.joblib` artifacts and large generated files are ignored by Git.
 - The Q&A bot asks Gemini for a single `SELECT` query and runs it over local CSV copies in an in-memory DuckDB.
-- The public demo keeps alerts only in the browser session; nothing is written to a database.
+- With `SMARTFARE_DEMO` set, the site keeps alerts only in the browser session; on the full pipeline they are stored in the warehouse's `public.price_alerts` table.
 
 ---
 
 ## Known limitations
 
-- The public demo uses sample data; its prices are not live fares, and its alerts last only for the browser session.
+- Live prices depend on provider free-plan quotas; without provider keys the collectors use mock data.
 - Historical data is synthetic, generated from real snapshot baselines. ML results are for demonstration and backtesting, not real market forecasts.
 - ML promotion stays gated until enough real daily provider history accumulates.
-- Live collection depends on provider API quotas (Amadeus test environment, SerpApi limits).
+- Live collection depends on provider API quotas (Travelpayouts, SerpApi limits). Amadeus closed its self-service APIs in 2026, so its collector is kept only for reference.
 - Affiliate tracking is API-only and not shown in the dashboard.
 
 ---

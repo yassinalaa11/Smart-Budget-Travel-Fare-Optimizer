@@ -10,10 +10,13 @@ from urllib.parse import urlencode
 import asyncpg
 
 from ingestion.alerts import send_alert
+from ingestion.db_url import asyncpg_dsn
 
 
 async def check_price_alerts_with_pool(pool: asyncpg.Pool) -> dict[str, Any]:
-    public_api_url = os.getenv("SMARTFARE_PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
+    public_api_url = (
+        os.getenv("SMARTFARE_PUBLIC_API_URL") or os.getenv("RENDER_EXTERNAL_URL") or "http://localhost:8000"
+    ).rstrip("/")
     now_utc = datetime.now(timezone.utc)
     cooldown_cutoff = now_utc - timedelta(hours=24)
 
@@ -99,6 +102,7 @@ async def check_price_alerts_with_pool(pool: asyncpg.Pool) -> dict[str, Any]:
                 await send_alert(
                     f"Price Drop Alert: {alert['route_id']} (${observed_usd:.2f})",
                     body,
+                    alert["channel"],
                 )
                 await conn.execute(
                     """update public.price_alerts
@@ -122,7 +126,7 @@ async def run_price_alert_check() -> dict[str, Any]:
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         raise RuntimeError("Set DATABASE_URL before running the price alert checker")
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    database_url = asyncpg_dsn(database_url)
     pool = await asyncpg.create_pool(database_url, min_size=1, max_size=3)
     try:
         return await check_price_alerts_with_pool(pool)

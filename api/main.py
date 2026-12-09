@@ -14,6 +14,7 @@ from api.routers.predictions import router as predictions_router
 from api.routers.price_history import router as price_history_router
 from api.routers.recommendations import router as recommendations_router
 from ml.registry import ModelRegistry
+from ingestion.db_url import asyncpg_dsn
 
 
 @asynccontextmanager
@@ -21,7 +22,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     database_url = os.getenv("DATABASE_URL", "")
     if not database_url:
         raise RuntimeError("DATABASE_URL is required to start the API")
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    database_url = asyncpg_dsn(database_url)
     app.state.db_pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
     app.state.model_registry = ModelRegistry()
     try:

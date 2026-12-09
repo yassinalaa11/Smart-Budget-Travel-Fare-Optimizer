@@ -11,6 +11,7 @@ import asyncpg
 import httpx
 
 from ingestion.http_retry import request_with_retry
+from ingestion.db_url import asyncpg_dsn
 
 TARGET_CURRENCIES = ("USD", "EGP", "EUR", "GBP", "AED", "SAR", "QAR", "TRY", "KWD", "JOD", "CAD", "INR")
 FX_URL = "https://open.er-api.com/v6/latest/USD"
@@ -20,7 +21,7 @@ async def run_fx_collection(*, dag_run_id: str | None = None) -> int:
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         raise RuntimeError("Set DATABASE_URL before running FX ingestion")
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    database_url = asyncpg_dsn(database_url)
 
     async with httpx.AsyncClient(timeout=20.0) as client:
         response = await request_with_retry(client, "GET", FX_URL)

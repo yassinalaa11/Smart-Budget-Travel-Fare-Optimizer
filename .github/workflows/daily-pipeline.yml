@@ -1,0 +1,104 @@
+name: SmartFare daily pipeline
+
+# Runs the full pipeline against the cloud database that the public site reads through the API:
+# partitions -> FX rates -> flight + hotel collectors -> dbt run/test -> price-drop alert check.
+# Same steps as the Prefect flow in ingestion/flows/daily_ingest.py, without a Prefect server.
+
+on:
+  schedule:
+    - cron: "0 2 * * *"   # daily, 02:00 UTC (04:00 Cairo)
+    - cron: "0 4 * * 0"   # Sundays, 04:00 UTC: also redeploy the API so it retrains its models
+  workflow_dispatch:
+    inputs:
+      skip_collection:
+        description: "Only rebuild the warehouse and check alerts (no provider calls)"
+        type: boolean
+        default: false
+      retrain:
+        description: "Also redeploy the API on Render so it retrains its models"
+        type: boolean
+        default: false
+  push:
+    # Lets the pipeline be run from the review branch before it is merged.
+    branches: ["full-pipeline-cloud"]
+    paths: [".github/workflows/daily-pipeline.yml"]
+
+concurrency:
+  group: smartfare-daily-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
+      TRAVELPAYOUTS_MARKER: ${{ vars.TRAVELPAYOUTS_MARKER }}
+      SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      SMARTFARE_PUBLIC_API_URL: ${{ vars.SMARTFARE_API_URL }}
+      # Providers switch from mock to live automatically once their keys are set.
+      SMARTFARE_PROVIDER: ${{ vars.SMARTFARE_PROVIDER || (secrets.TRAVELPAYOUTS_TOKEN != '' && 'travelpayouts') || 'mock' }}
+      SMARTFARE_HOTEL_PROVIDER: ${{ vars.SMARTFARE_HOTEL_PROVIDER || (secrets.SERPAPI_API_KEY != '' && 'serpapi') || 'mock' }}
+      SMARTFARE_MAX_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_REQUESTS_PER_RUN || '25' }}
+      # SerpApi's free plan has a small monthly search allowance, so keep hotel searches per day low.
+      SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN || '5' }}
+      DBT_THREADS: "2"
+    steps:
+      - name: Check that the database secret is set
+        id: guard
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::notice::DATABASE_URL secret is not set yet; skipping the pipeline."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.guard.outputs.ready == 'true'
+
+      - uses: actions/setup-python@v5
+        if: steps.guard.outputs.ready == 'true'
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install SmartFare
+        if: steps.guard.outputs.ready == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+
+      - name: Prepare the database (migrations, dimensions, snapshot import; safe to rerun)
+        if: steps.guard.outputs.ready == 'true'
+        run: python -m ingestion.bootstrap_db
+
+      - name: Run the pipeline
+        if: steps.guard.outputs.ready == 'true'
+        run: |
+          echo "Flight provider: $SMARTFARE_PROVIDER | Hotel provider: $SMARTFARE_HOTEL_PROVIDER"
+          if [ "${{ inputs.skip_collection }}" = "true" ]; then
+            python -m ingestion.run_pipeline --skip-collection
+          else
+            python -m ingestion.run_pipeline
+          fi
+
+      - name: Redeploy the API so it retrains on the latest warehouse data
+        if: >-
+          steps.guard.outputs.ready == 'true' &&
+          (github.event.schedule == '0 4 * * 0' || inputs.retrain)
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::notice::RENDER_DEPLOY_HOOK_URL is not set; skipping the redeploy."
+          else
+            curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL" > /dev/null && echo "Render deploy triggered."
+          fi

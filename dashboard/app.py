@@ -16,9 +16,6 @@ except ImportError:
     from demo_data import EGP_PER_USD, demo_get
     from scene import CITY_SCENE, apply_theme, set_scene
 
-API_URL = os.getenv("SMARTFARE_API_URL", "http://localhost:8000").rstrip("/")
-
-
 def _demo_mode_enabled() -> bool:
     try:
         value = st.secrets.get("SMARTFARE_DEMO", os.getenv("SMARTFARE_DEMO", ""))
@@ -37,6 +34,12 @@ def _setting(name: str) -> str:
     except Exception:
         value = os.getenv(name, "")
     return str(value or "").strip()
+
+
+# The hosted app reads the API address from Streamlit secrets; Docker Compose sets it as an environment variable.
+API_URL = (_setting("SMARTFARE_API_URL") or "http://localhost:8000").rstrip("/")
+# The cloud API runs on a free host that sleeps when idle, so give requests room to wait for it.
+API_TIMEOUT = 45.0
 
 
 def send_preview_alert(text: str, channel: str) -> list[str]:
@@ -82,7 +85,7 @@ def get_json(path: str) -> list[dict] | dict:
     """Fetch a JSON answer from the API (cached for a minute), or sample data in demo mode."""
     if DEMO_MODE:
         return demo_get(path)
-    response = httpx.get(f"{API_URL}{path}", timeout=15.0)
+    response = httpx.get(f"{API_URL}{path}", timeout=API_TIMEOUT)
     response.raise_for_status()
     return response.json()
 
@@ -98,7 +101,7 @@ def get_json_live(path: str) -> list[dict] | dict:
         if path.startswith("/api/v1/alerts"):
             return list(_preview_alerts())
         return demo_get(path)
-    response = httpx.get(f"{API_URL}{path}", timeout=15.0)
+    response = httpx.get(f"{API_URL}{path}", timeout=API_TIMEOUT)
     response.raise_for_status()
     return response.json()
 
@@ -128,7 +131,22 @@ def api_send(method: str, path: str, **kwargs):
             alert_id = path.rsplit("/", 1)[-1]
             st.session_state["preview_alerts"] = [a for a in _preview_alerts() if a["alert_id"] != alert_id]
         return DemoResponse({"checked": 0, "triggered": 0})
+    kwargs["timeout"] = max(float(kwargs.get("timeout") or 0), API_TIMEOUT)
     return httpx.request(method, f"{API_URL}{path}", **kwargs)
+
+
+def wake_api() -> None:
+    """Wait once per visit for the API to answer, so a sleeping free-tier host has time to start."""
+    if DEMO_MODE or st.session_state.get("api_awake"):
+        return
+    with st.spinner("Waking up the live price service. The first visit after a quiet spell takes up to a minute…"):
+        for _ in range(6):
+            try:
+                if httpx.get(f"{API_URL}/health", timeout=20.0).is_success:
+                    st.session_state["api_awake"] = True
+                    return
+            except httpx.HTTPError:
+                pass
 
 
 def build_flight_search_url(
@@ -312,6 +330,7 @@ def trip_cost_figure(heatmap: dict) -> go.Figure:
 # ---------------------------------------------------------------------------------------
 # Header, destination picker and scene
 # ---------------------------------------------------------------------------------------
+wake_api()
 try:
     routes = get_json("/api/v1/routes")
 except (httpx.HTTPError, KeyError, ValueError) as exc:
@@ -644,7 +663,21 @@ with alerts_tab:
                     else:
                         st.success(f"Alert added. In the full app we'd message you when {when}.")
                 else:
-                    st.success(f"Done. We'll tell you if {when}.")
+                    created = resp.json()
+                    sent = [name.capitalize() for name in created.get("notified", [])]
+                    fare = created.get("current_price_usd")
+                    status = ""
+                    if fare is not None:
+                        fare = float(fare)
+                        status = (
+                            f" The latest fare is already ${fare:,.0f}, at or below your target."
+                            if fare <= a_target else
+                            f" The latest fare is ${fare:,.0f}, above your target."
+                        )
+                    if sent:
+                        st.success(f"Alert added and a message was sent to {' and '.join(sent)}.{status}")
+                    else:
+                        st.success(f"Done. We'll tell you if {when}.{status}")
 
         active = get_json_live("/api/v1/alerts?active_only=true")
         heading("Your alerts")
