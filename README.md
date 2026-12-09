@@ -413,6 +413,7 @@ Today every route starts in Cairo. Routes are configuration (`ingestion/config.p
 | English interface | Arabic and English, including Arabic answers from the Q&A bot |
 | Seasons and holidays tuned to Egypt | Public and school holidays for every origin and destination country |
 | One free-plan deployment | User accounts, saved trips and hosting that scales |
+| Web site only | Mobile app (Android/iOS) with push notifications for price alerts |
 
 ### 4. Data, streaming and ML
 
