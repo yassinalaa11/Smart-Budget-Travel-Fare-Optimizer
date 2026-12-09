@@ -55,11 +55,21 @@ async def bootstrap() -> None:
     created = await ensure_monthly_partitions(months_ahead=3)
     print(f"Partitions created: {', '.join(created) or 'none needed'}")
 
-    # Real SerpApi snapshots collected for the project; duplicates are skipped on reruns.
-    await import_serpapi_snapshots.run(
-        DATA_DIR / "cai_international_flights.csv",
-        DATA_DIR / "destination_hotels.csv",
-    )
+    # Real SerpApi snapshots collected for the project. Rows are only ever added: a row already
+    # stored (same payload hash) is skipped, so reruns and overlapping files are safe.
+    for flights, hotels in snapshot_pairs():
+        print(f"Importing {flights.name} + {hotels.name}", flush=True)
+        await import_serpapi_snapshots.run(flights, hotels)
+
+
+def snapshot_pairs() -> list[tuple[Path, Path]]:
+    """The original snapshot pair, then every later data/snapshots/cai_flights_<tag>.csv + dest_hotels_<tag>.csv."""
+    pairs = [(DATA_DIR / "cai_international_flights.csv", DATA_DIR / "destination_hotels.csv")]
+    for flights in sorted((DATA_DIR / "snapshots").glob("cai_flights_*.csv")):
+        hotels = flights.with_name(flights.name.replace("cai_flights_", "dest_hotels_", 1))
+        if hotels.exists():
+            pairs.append((flights, hotels))
+    return pairs
 
 
 if __name__ == "__main__":
