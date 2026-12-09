@@ -66,12 +66,6 @@ print("flight snapshot collected on", snap)
 api = f"https://api.telegram.org/bot{TG_TOKEN}"
 
 
-def nice(iso, year=False):
-    """2026-12-15 -> 'Tue 15 Dec' (or 'Tue 15 Dec 2026')."""
-    d = date.fromisoformat(str(iso)[:10])
-    return f"{d:%a} {d.day} {d:%b}" + (f" {d.year}" if year else "")
-
-
 def send(chat_id, text):
     try:
         requests.post(f"{api}/sendMessage", json={"chat_id": chat_id, "text": text, "disable_web_page_preview": True}, timeout=20)
@@ -181,7 +175,7 @@ Question: {question}{retry_hint}""")
             for attempt in range(3):
                 try:
                     ans = client.models.generate_content(model=MODEL, contents=f"""Answer the question using only this data. Be brief. Prices are in EGP.
-Write dates like "Tue 15 Dec". Give only the answer itself: no notes, disclaimers or remarks about the data source (the bot adds its own note).
+Write dates as YYYY-MM-DD. Give only the answer itself: no notes, disclaimers or remarks about the data source (the bot adds its own note).
 Question: {question}
 Data: {data}""")
                     break
@@ -193,11 +187,11 @@ Data: {data}""")
                                  if not ln.strip() or ("synthetic" not in ln.lower() and "snapshot" not in ln.lower()
                                                        and ln.strip(" *-_"))).strip()
             if "history" in query.lower():
-                reply += chr(10) + chr(10) + "Note: trends come from synthetic (generated) history data, not real fares."
+                reply += chr(10) + chr(10) + "Trends come from generated history data, not real fares."
             elif data:
                 seen_on = max((str(r["collected_at"])[:10] for r in data if r.get("collected_at")), default=snap)
-                source = "Google Hotels" if any(r.get("name") for r in data) and not any(r.get("flight_date") for r in data) else "Google Flights"
-                reply += chr(10) + chr(10) + f"Price from a {source} snapshot on {nice(seen_on, year=True)}; it may have changed."
+                kind = "Hotel" if any(r.get("name") for r in data) and not any(r.get("flight_date") for r in data) else "Flight"
+                reply += chr(10) + chr(10) + f"{kind} prices come from a snapshot taken on {seen_on}, so they may have changed."
             history.setdefault(uid, []).append({"q": question, "sql": query, "a": reply[:500]})
             history[uid] = history[uid][-4:]
 
@@ -211,7 +205,7 @@ Data: {data}""")
                         seen.add((dest, fdate))
                         orig = row.get("origin") or "CAI"
                         d = date.fromisoformat(fdate)
-                        links.append(f"Flights {orig} to {dest} on {nice(fdate)}")
+                        links.append(f"Flights {orig} to {dest} on {fdate}")
                         links.append("Google Flights: https://www.google.com/travel/flights?" + urlencode({"q": f"Flights from {orig} to {dest} on {fdate}"}))
                         links.append(f"Skyscanner: https://www.skyscanner.com/transport/flights/{orig.lower()}/{dest.lower()}/{d:%y%m%d}/")
                         links.append(f"Aviasales: https://www.aviasales.com/search/{orig}{d:%d%m}{dest}1")
