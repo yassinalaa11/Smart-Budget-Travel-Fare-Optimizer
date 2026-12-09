@@ -451,8 +451,8 @@ Today every route starts in Cairo. Routes are configuration (`ingestion/config.p
 
 | Member | Role |
 | --- | --- |
-| **Yassin Alaa El Din** (Team Leader) | Architecture, data collection and the cloud pipeline |
-| **Mohamed Khaled** | FastAPI service and Streamlit dashboard |
+| **Yassin Alaa El Din** (Team Leader) | Architecture and data collection |
+| **Mohamed Khaled** | Cloud pipeline, FastAPI service and Streamlit dashboard |
 | **Jana Elnagey** | dbt Silver and Gold layers and the star schema |
 | **Peter Fadel** | ML models and the Telegram bot |
 
