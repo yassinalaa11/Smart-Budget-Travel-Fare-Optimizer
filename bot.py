@@ -141,10 +141,12 @@ while True:
             hist_txt = chr(10).join(f"User: {h['q']}" + chr(10) + f"SQL: {h['sql']}" + chr(10) + f"Answer: {h['a']}" for h in history.get(uid, []))
 
             # 1. question -> SQL
-            resp = None
-            for attempt in range(3):
-                try:
-                    resp = client.models.generate_content(model=MODEL, contents=f"""You write DuckDB SQL (read-only).
+            retry_hint = ""
+            for sql_try in range(2):  # one retry with a broader query if nothing matched
+                resp = None
+                for attempt in range(3):
+                    try:
+                        resp = client.models.generate_content(model=MODEL, contents=f"""You write DuckDB SQL (read-only).
 Tables:
 {schema_txt}
 Notes:
@@ -157,18 +159,22 @@ Conversation so far (oldest first):
 {hist_txt}
 If the question refers to earlier messages (it, that, there, the cheapest one), resolve it using the conversation and the earlier SQL.
 Return ONLY one SELECT query, no explanation, no markdown.
-Question: {question}""")
-                    break
-                except errors.ServerError:
-                    time.sleep(5 * (attempt + 1))
-            fence = chr(96) * 3  # three backticks, built in code so copy/paste can't break the line
-            query = (resp.text or "").replace(fence + "sql", "").replace(fence, "").strip().rstrip(";")
-            assert query.lower().startswith(("select", "with")), query
+Question: {question}{retry_hint}""")
+                        break
+                    except errors.ServerError:
+                        time.sleep(5 * (attempt + 1))
+                fence = chr(96) * 3  # three backticks, built in code so copy/paste can't break the line
+                query = (resp.text or "").replace(fence + "sql", "").replace(fence, "").strip().rstrip(";")
+                assert query.lower().startswith(("select", "with")), query
+                print("sql:", query)
 
-            # 2. run on the local data
-            cur = con.execute(f"SELECT * FROM ({query}) LIMIT 30")
-            cols = [d[0] for d in cur.description]
-            data = [dict(zip(cols, r)) for r in cur.fetchall()]
+                # 2. run on the local data
+                cur = con.execute(f"SELECT * FROM ({query}) LIMIT 30")
+                cols = [d[0] for d in cur.description]
+                data = [dict(zip(cols, r)) for r in cur.fetchall()]
+                if data:
+                    break
+                retry_hint = chr(10) + f"Your previous query returned no rows: {query}" + chr(10) + "Write a broader query: drop extra filters (keep flight_date >= today for flights) and match places by destination code or city name."
 
             # 3. rows -> answer
             ans = None
