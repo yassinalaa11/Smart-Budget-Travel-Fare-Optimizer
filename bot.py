@@ -186,7 +186,7 @@ Question: {question}{retry_hint}""")
 
             # 3. rows -> answer
             ans = ask(f"""Answer the question using only this data. Be brief. Prices are in EGP.
-Write dates as YYYY-MM-DD. Give only the answer itself: no notes, disclaimers or remarks about the data source (the bot adds its own note).
+Write dates as YYYY-MM-DD. Answer in a full sentence and, for flights, name the airline. Give only the answer itself: no notes, disclaimers or remarks about the data source (the bot adds its own note).
 Question: {question}
 Data: {data}""")
             reply = ans[:3000]
