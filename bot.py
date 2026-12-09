@@ -2,7 +2,7 @@ import os, glob, time, requests, duckdb
 from datetime import date
 from urllib.parse import urlencode
 from google import genai
-from google.genai import errors
+from google.genai import errors, types
 
 # --- config: secrets come from environment variables, never from this file ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
@@ -14,7 +14,9 @@ RATE_LIMIT_SECONDS = 0.5  # minimum gap between one user's messages
 DAILY_LIMIT = 40  # max questions per user per day (protects your Gemini quota)
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")  # works if this file sits in the repo root; otherwise set the full path with forward slashes
 
-client = genai.Client(api_key=GEMINI_API_KEY)
+# 40 s timeout and no silent SDK retries, so one slow Gemini call can't hold up the bot for minutes
+client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(
+    timeout=40_000, retry_options=types.HttpRetryOptions(attempts=1)))
 
 # --- pick a working model ONCE, then stick with it ---
 # Set GEMINI_MODEL (e.g. gemini-2.5-flash) to skip the search below.
@@ -34,6 +36,18 @@ for m in ([] if MODEL else client.models.list()):
 if MODEL is None:
     raise SystemExit("no working Gemini model found: check GEMINI_API_KEY")
 print("using model:", MODEL)
+# Gemini 2.5 Flash "thinks" before answering by default; off is much faster and plenty for SQL
+GEN_CONFIG = types.GenerateContentConfig(thinking_config=types.ThinkingConfig(thinking_budget=0)) if "2.5-flash" in MODEL else None
+
+
+def ask(prompt):
+    for attempt in range(2):
+        try:
+            return client.models.generate_content(model=MODEL, contents=prompt, config=GEN_CONFIG).text or ""
+        except errors.ServerError:
+            if attempt:
+                raise
+            time.sleep(3)
 
 # --- load the repo's CSVs into an in-memory DuckDB, then lock file access ---
 con = duckdb.connect()
@@ -137,10 +151,7 @@ while True:
             # 1. question -> SQL
             retry_hint = ""
             for sql_try in range(2):  # one retry with a broader query if nothing matched
-                resp = None
-                for attempt in range(3):
-                    try:
-                        resp = client.models.generate_content(model=MODEL, contents=f"""You write DuckDB SQL (read-only).
+                sql_text = ask(f"""You write DuckDB SQL (read-only).
 Tables:
 {schema_txt}
 Notes:
@@ -154,11 +165,8 @@ Conversation so far (oldest first):
 If the question refers to earlier messages (it, that, there, the cheapest one), resolve it using the conversation and the earlier SQL.
 Return ONLY one SELECT query, no explanation, no markdown.
 Question: {question}{retry_hint}""")
-                        break
-                    except errors.ServerError:
-                        time.sleep(5 * (attempt + 1))
                 fence = chr(96) * 3  # three backticks, built in code so copy/paste can't break the line
-                query = (resp.text or "").replace(fence + "sql", "").replace(fence, "").strip().rstrip(";")
+                query = sql_text.replace(fence + "sql", "").replace(fence, "").strip().rstrip(";")
                 assert query.lower().startswith(("select", "with")), query
                 print("sql:", query)
 
@@ -170,18 +178,18 @@ Question: {question}{retry_hint}""")
                     break
                 retry_hint = chr(10) + f"Your previous query returned no rows: {query}" + chr(10) + "Write a broader query: drop extra filters (keep flight_date >= today for flights) and match places by destination code or city name."
 
+            if not data:
+                cities = ", ".join(r[0] for r in con.execute("SELECT DISTINCT destination_city FROM flights ORDER BY 1").fetchall())
+                send(chat_id, "I couldn't find anything matching that in our data. Flights from Cairo are available to: " + cities + ".")
+                print(f"answered in {time.time() - now:.0f}s (no rows)")
+                continue
+
             # 3. rows -> answer
-            ans = None
-            for attempt in range(3):
-                try:
-                    ans = client.models.generate_content(model=MODEL, contents=f"""Answer the question using only this data. Be brief. Prices are in EGP.
-Write dates as YYYY-MM-DD. Give only the answer itself: no notes, disclaimers or remarks about the data source (the bot adds its own note).
+            ans = ask(f"""Answer the question using only this data. Be brief. Prices are in EGP.
+Write dates as YYYY-MM-DD. Answer in a full sentence and, for flights, name the airline. Give only the answer itself: no notes, disclaimers or remarks about the data source (the bot adds its own note).
 Question: {question}
 Data: {data}""")
-                    break
-                except errors.ServerError:
-                    time.sleep(5 * (attempt + 1))
-            reply = ans.text[:3000]
+            reply = ans[:3000]
             # the bot adds the data-source note itself, so drop any the model wrote
             reply = chr(10).join(ln for ln in reply.splitlines()
                                  if not ln.strip() or ("synthetic" not in ln.lower() and "snapshot" not in ln.lower()
@@ -189,7 +197,7 @@ Data: {data}""")
             if "history" in query.lower():
                 reply += chr(10) + chr(10) + "Trends come from generated history data, not real fares."
             elif data:
-                seen_on = max((str(r["collected_at"])[:10] for r in data if r.get("collected_at")), default=snap)
+                seen_on = str(data[0].get("collected_at") or snap)[:10]  # snapshot of the top result
                 kind = "Hotel" if any(r.get("name") for r in data) and not any(r.get("flight_date") for r in data) else "Flight"
                 reply += chr(10) + chr(10) + f"{kind} prices come from a snapshot taken on {seen_on}, so they may have changed."
             history.setdefault(uid, []).append({"q": question, "sql": query, "a": reply[:500]})
@@ -217,9 +225,13 @@ Data: {data}""")
                         links.append(f"{hn}: https://www.google.com/travel/search?" + urlencode({"q": f"{hn} {hc}"}))
             if links:
                 reply += chr(10) + chr(10) + "Booking links:" + chr(10) + chr(10).join(links)
+        except errors.ClientError as e:
+            print("gemini error:", e.code, str(e)[:300])
+            reply = "The AI service is busy right now (Gemini rate limit). Please try again in a minute." if e.code == 429 else "Sorry, I couldn't answer that. Try rephrasing."
         except Exception as e:
             print("error:", type(e).__name__, str(e)[:300])
             print("last query:", locals().get("query"))
             reply = "Sorry, I couldn't answer that. Try rephrasing."
 
         send(chat_id, reply)
+        print(f"answered in {time.time() - now:.0f}s")
