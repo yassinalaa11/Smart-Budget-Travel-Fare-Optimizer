@@ -306,23 +306,23 @@ The dashboard can be hosted on [Streamlit Community Cloud](https://share.streaml
 
 ## Running the public site on the full pipeline
 
-Everything runs on free plans; nothing needs a server of your own.
+Everything runs on free plans and needs no server of your own.
 
 | Part | Where it runs | What it does |
 | --- | --- | --- |
-| Warehouse | [Neon](https://neon.com) PostgreSQL (free) | Bronze, Silver and Gold schemas, alerts and click events |
-| Pipeline | GitHub Actions, [`daily-pipeline.yml`](.github/workflows/daily-pipeline.yml), daily at 02:00 UTC | Partitions, FX rates, flight and hotel collectors, `dbt run` + `dbt test`, price-drop alert check (`python -m ingestion.run_pipeline`) |
-| API | [Render](https://render.com) free web service, [`render.yaml`](render.yaml) | FastAPI; trains the models at each deploy (weekly redeploy from the pipeline) |
-| Site | Streamlit Community Cloud | Reads the API through `SMARTFARE_API_URL` |
+| Warehouse | [Neon](https://neon.com) PostgreSQL (free) | Bronze, Silver and Gold schemas, alerts, click events and the trained model files |
+| Pipeline | GitHub Actions, [`daily-pipeline.yml`](.github/workflows/daily-pipeline.yml), daily at 02:00 UTC | Partitions, FX rates, flight and hotel collectors, `dbt run` + `dbt test`, price-drop alert check, model training (`python -m ingestion.run_pipeline`, `python -m ml.train`, `python -m ml.artifact_store upload`) |
+| Site + API | Streamlit Community Cloud | With `DATABASE_URL` in its secrets, the site runs the FastAPI service in-process and reads the warehouse directly |
+
+Flights come from Travelpayouts when `TRAVELPAYOUTS_TOKEN` is set, otherwise from Google Flights through SerpApi. With SerpApi alone, a day's run makes 2 flight searches and 1 hotel search, to stay inside the free plan's monthly allowance.
 
 Set-up, once:
 
-1. **Database.** Create a Neon project in the Frankfurt region and copy its connection string.
-2. **GitHub.** In the repository's *Settings → Secrets and variables → Actions*, add the secrets `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and, for live prices, `TRAVELPAYOUTS_TOKEN` and `SERPAPI_API_KEY` (optional: `SLACK_WEBHOOK_URL`, `RENDER_DEPLOY_HOOK_URL`). Then run **SmartFare daily pipeline** once from the Actions tab; it creates the tables, loads the dimensions and the SerpApi snapshots, collects and builds the warehouse. Without provider keys the collectors run in `mock` mode.
-3. **API.** In Render choose *New → Blueprint*, pick this repository and fill in `DATABASE_URL`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Add the service URL as the repository **variable** `SMARTFARE_API_URL` (used by the keep-awake ping and the booking links in alerts).
-4. **Site.** In the Streamlit app's secrets, remove `SMARTFARE_DEMO` and add `SMARTFARE_API_URL = "https://<your-service>.onrender.com"`.
+1. **Database.** Create a Neon project and copy its connection string.
+2. **GitHub.** In *Settings → Secrets and variables → Actions*, add `DATABASE_URL`, `SERPAPI_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (optional: `TRAVELPAYOUTS_TOKEN`, `SLACK_WEBHOOK_URL`). Run **SmartFare daily pipeline** once from the Actions tab: it creates the tables, loads the dimensions and SerpApi snapshots, collects, builds the warehouse and trains the models.
+3. **Site.** In the Streamlit app's secrets, remove `SMARTFARE_DEMO` and add `DATABASE_URL` (keep the Telegram lines). A separately hosted API also works: set `SMARTFARE_API_URL` instead of `DATABASE_URL`.
 
-Render's free services sleep after 15 idle minutes; [`keep-api-warm.yml`](.github/workflows/keep-api-warm.yml) pings the API during the day, and the site waits for it to wake otherwise. To go back to sample data, set `SMARTFARE_DEMO = "1"` again.
+To go back to sample data, set `SMARTFARE_DEMO = "1"` again.
 
 ---
 

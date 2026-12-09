@@ -23,7 +23,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if not database_url:
         raise RuntimeError("DATABASE_URL is required to start the API")
     database_url = asyncpg_dsn(database_url)
-    app.state.db_pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
+    # A cloud database such as Neon's free plan sleeps when no connection is open, so the
+    # in-process API used by the hosted site keeps no idle connections (min size 0).
+    app.state.db_pool = await asyncpg.create_pool(
+        database_url,
+        min_size=int(os.getenv("SMARTFARE_DB_POOL_MIN_SIZE", "1")),
+        max_size=int(os.getenv("SMARTFARE_DB_POOL_MAX_SIZE", "5")),
+        max_inactive_connection_lifetime=float(os.getenv("SMARTFARE_DB_IDLE_SECONDS", "300")),
+    )
     app.state.model_registry = ModelRegistry()
     try:
         yield

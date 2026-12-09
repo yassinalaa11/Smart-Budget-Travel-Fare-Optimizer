@@ -7,15 +7,10 @@ name: SmartFare daily pipeline
 on:
   schedule:
     - cron: "0 2 * * *"   # daily, 02:00 UTC (04:00 Cairo)
-    - cron: "0 4 * * 0"   # Sundays, 04:00 UTC: also redeploy the API so it retrains its models
   workflow_dispatch:
     inputs:
       skip_collection:
         description: "Only rebuild the warehouse and check alerts (no provider calls)"
-        type: boolean
-        default: false
-      retrain:
-        description: "Also redeploy the API on Render so it retrains its models"
         type: boolean
         default: false
   push:
@@ -48,10 +43,9 @@ jobs:
       SMARTFARE_PROVIDER: ${{ vars.SMARTFARE_PROVIDER || (secrets.TRAVELPAYOUTS_TOKEN != '' && 'travelpayouts') || (secrets.SERPAPI_API_KEY != '' && 'serpapi') || 'mock' }}
       SMARTFARE_HOTEL_PROVIDER: ${{ vars.SMARTFARE_HOTEL_PROVIDER || (secrets.SERPAPI_API_KEY != '' && 'serpapi') || 'mock' }}
       # SerpApi's free plan allows about 100 searches a month, shared by flights and hotels:
-      # daily 2 flight + 1 hotel searches (~90/month). A run started by a push to the review
-      # branch is the first fill, so it searches every route once.
-      SMARTFARE_MAX_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_REQUESTS_PER_RUN || (secrets.TRAVELPAYOUTS_TOKEN != '' && '25') || (github.event_name == 'push' && '15') || '2' }}
-      SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN || (github.event_name == 'push' && '3') || '1' }}
+      # daily 2 flight + 1 hotel searches (~90/month).
+      SMARTFARE_MAX_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_REQUESTS_PER_RUN || (secrets.TRAVELPAYOUTS_TOKEN != '' && '25') || '2' }}
+      SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN: ${{ vars.SMARTFARE_MAX_HOTEL_REQUESTS_PER_RUN || '1' }}
       SERPAPI_MONTHLY_FLIGHT_SEARCHES: ${{ vars.SERPAPI_MONTHLY_FLIGHT_SEARCHES || '70' }}
       DBT_THREADS: "2"
     steps:
@@ -78,7 +72,8 @@ jobs:
         if: steps.guard.outputs.ready == 'true'
         run: |
           python -m pip install --upgrade pip
-          pip install .
+          # Same scikit-learn/joblib pins as the site, so the models trained here load there.
+          pip install . -c dashboard/requirements.txt
 
       - name: Prepare the database (migrations, dimensions, snapshot import; safe to rerun)
         if: steps.guard.outputs.ready == 'true'
@@ -88,21 +83,15 @@ jobs:
         if: steps.guard.outputs.ready == 'true'
         run: |
           echo "Flight provider: $SMARTFARE_PROVIDER | Hotel provider: $SMARTFARE_HOTEL_PROVIDER"
-          if [ "${{ inputs.skip_collection }}" = "true" ]; then
+          # Pushes to the review branch only rebuild and retrain, to save SerpApi searches.
+          if [ "${{ inputs.skip_collection }}" = "true" ] || [ "${{ github.event_name }}" = "push" ]; then
             python -m ingestion.run_pipeline --skip-collection
           else
             python -m ingestion.run_pipeline
           fi
 
-      - name: Redeploy the API so it retrains on the latest warehouse data
-        if: >-
-          steps.guard.outputs.ready == 'true' &&
-          (github.event.schedule == '0 4 * * 0' || inputs.retrain)
-        env:
-          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      - name: Train the models and store them in the warehouse for the site
+        if: steps.guard.outputs.ready == 'true'
         run: |
-          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
-            echo "::notice::RENDER_DEPLOY_HOOK_URL is not set; skipping the redeploy."
-          else
-            curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL" > /dev/null && echo "Render deploy triggered."
-          fi
+          python -m ml.train > /dev/null
+          python -m ml.artifact_store upload
