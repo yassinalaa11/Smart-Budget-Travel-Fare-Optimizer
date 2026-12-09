@@ -100,8 +100,8 @@ flowchart LR
 ### 2. Configure
 
 ```bash
-git clone https://github.com/yassinalaa11/Smart-Budget-Travel-Fare-Optimizer.git
-cd Smart-Budget-Travel-Fare-Optimizer
+git clone https://github.com/nhahub/NHA-5-029.git
+cd NHA-5-029
 cp .env.example .env        # Windows: copy .env.example .env
 ```
 
@@ -173,7 +173,7 @@ A step-by-step presentation script is in [`docs/INSTRUCTOR_DEMO.md`](docs/INSTRU
 ## Project structure
 
 ```text
-Smart-Budget-Travel-Fare-Optimizer/
+NHA-5-029/
 ├─ ingestion/               collectors, FX rates, retries, partitions, alerts
 │  ├─ clients/              serpapi_flights, hotels (SerpApi), travelpayouts, mock, amadeus (reference)
 │  ├─ flows/                Prefect flows: daily_ingest, train_models
@@ -428,10 +428,12 @@ Today every route starts in Cairo. Routes are configuration (`ingestion/config.p
 
 **Team 1 · DEPI Data Engineering track · ALX5_AIS5_S3**
 
-- **Mohamed Khaled**
-- **Yassin Alaa**
-- **Jana Elnagey**
-- **Peter Fadel**
+| Member | Role |
+| --- | --- |
+| **Yassin Alaa El Din** (Team Leader) | Architecture, data collection and the cloud pipeline |
+| **Mohamed Khaled** | FastAPI service and Streamlit dashboard |
+| **Jana Elnagey** | dbt Silver and Gold layers and the star schema |
+| **Peter Fadel** | ML models and the Telegram bot |
 
 Instructor: **Mohamed Hamed**
 
