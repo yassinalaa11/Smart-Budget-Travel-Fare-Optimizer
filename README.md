@@ -4,13 +4,13 @@
 
 # SmartFare — Smart Budget Travel & Fare Optimizer
 
-## Live Demo
+## Live site
 
 **<https://smartfare.streamlit.app>**
 
-> The public site runs on the **full pipeline**: a daily GitHub Actions job collects fares and FX rates into a cloud PostgreSQL warehouse, rebuilds it with dbt and checks price alerts, and the site reads it through the FastAPI service. Creating a price alert sends a real Telegram message. See [Running the public site on the full pipeline](#running-the-public-site-on-the-full-pipeline). The same stack runs locally with Docker Compose.
+> The live site runs on **real data**. Every day at **4 AM Cairo time** (02:00 UTC) a GitHub Actions pipeline collects Google Flights and Google Hotels prices through SerpApi, loads them into a **Neon PostgreSQL** warehouse, rebuilds it with dbt, checks price alerts and retrains the models. The Streamlit site runs the FastAPI service in-process and reads the warehouse directly. Creating a price alert sends a real Telegram message. See [How the live site runs](#how-the-live-site-runs). The same stack runs locally with Docker Compose.
 
-**SmartFare** analyzes flight and hotel prices from **Cairo** to popular international destinations and helps travelers decide **where to go, when to travel and when to book**. Behind the dashboard sits a complete data-engineering pipeline: automated ingestion with Prefect, a **Bronze → Silver → Gold** PostgreSQL warehouse built with dbt, ML fare-drop forecasting with a model registry, a FastAPI service and a five-tab Streamlit app.
+**SmartFare** analyzes flight and hotel prices from **Cairo** to popular international destinations and helps travelers decide **where to go, when to travel and when to book**. Behind the dashboard sits a complete data-engineering pipeline: automated daily ingestion (GitHub Actions in the cloud, Prefect locally), a **Bronze → Silver → Gold** PostgreSQL warehouse built with dbt, ML fare-drop forecasting with a model registry, a FastAPI service and a five-tab Streamlit app.
 
 The project was built by **Team 1** for the **DEPI (Digital Egypt Pioneers Initiative) Data Engineering track**, group **ALX5_AIS5_S3**. It is a course project prototype, not a commercial fare-search or booking service.
 
@@ -22,18 +22,20 @@ The project was built by **Team 1** for the **DEPI (Digital Egypt Pioneers Initi
 | --- | --- |
 | Origin | Cairo (CAI) |
 | Routes | 15 seeded Cairo routes (London, Paris, Frankfurt, Rome, Istanbul, Athens, Dubai, Doha, Abu Dhabi, Jeddah, Riyadh, Amman, New York, Toronto, Mumbai) |
-| Real snapshots | SerpApi Google Flights + Google Hotels for 12 destinations (~475 flight rows, ~240 hotel rows) |
+| Live data | Daily SerpApi Google Flights + Google Hotels collection into the cloud warehouse |
+| Real snapshots | SerpApi snapshots for 12 destinations: the base files (~475 flight rows, ~240 hotel rows) plus the 6 Dec 2026 snapshot (~1,400 flight rows, ~710 hotel rows) |
 | Historical data | 3-year synthetic series, ~89.9K flight rows + ~89.9K hotel rows (flagged `is_synthetic`) |
-| Warehouse | PostgreSQL Medallion: partitioned Bronze raw JSON, dbt Silver dedup & QA, dbt Gold star schema |
+| Warehouse | PostgreSQL Medallion (Neon in the cloud, Docker locally): partitioned Bronze raw JSON, dbt Silver dedup & QA, dbt Gold star schema |
 | ML | Fare-drop classifier + p10/p50/p90 quantile regressors, leakage-free backtest, per-route promotion gate |
-| Orchestration | Prefect: daily ingest (02:00 UTC) and weekly training (Sunday 04:00 UTC) |
+| Orchestration | Cloud: GitHub Actions daily pipeline at 4 AM Cairo time (ingest, dbt, alerts, training). Local: Prefect daily ingest and weekly training |
 | API | FastAPI with recommendation, booking-curve, heatmap, alerts and affiliate endpoints |
 | Dashboard | Streamlit, 5 tabs: Plan your trip, Flight deals, Hotel deals, Price history, Price alerts |
-| Alerts | Slack webhook and Telegram bot for pipeline failures and price drops |
-| Stack | 5 Docker services: `postgres`, `prefect`, `api`, `ingestion-runner`, `streamlit` |
+| Alerts | Telegram for price drops and pipeline failures; Slack only when a webhook is configured |
+| Hosting | Streamlit Community Cloud + Neon + GitHub Actions, all on free plans |
+| Local stack | 5 Docker services: `postgres`, `prefect`, `api`, `ingestion-runner`, `streamlit` |
 | Quality | dbt tests, pytest suite, Ruff, GitHub Actions CI |
 
-> **No API keys are needed for the demo.** Every collector has a `mock` mode, so the full stack runs end to end without any provider credentials.
+> **No API keys are needed to run it locally.** Every collector has a `mock` mode, so the Docker stack runs end to end without any provider credentials.
 
 ---
 
@@ -41,18 +43,18 @@ The project was built by **Team 1** for the **DEPI (Digital Egypt Pioneers Initi
 
 ```mermaid
 flowchart LR
-    A[Sources<br/>Amadeus · Travelpayouts<br/>SerpApi · CSVs] --> B[Collectors<br/>Python + FX rates]
+    A[Sources<br/>SerpApi Google Flights & Hotels<br/>Travelpayouts · CSVs] --> B[Collectors<br/>Python + FX rates]
     B --> C[Bronze<br/>raw JSON, partitioned]
     C --> D[dbt Silver<br/>dedup & QA]
     D --> E[dbt Gold<br/>star schema]
     E --> F[FastAPI<br/>ML & alerts]
     F --> G[Streamlit<br/>5-tab UI]
-    P[Prefect flows] -.schedules.-> B
+    P[GitHub Actions daily<br/>or Prefect locally] -.schedules.-> B
     P -.-> D
-    F -.price drops / failures.-> S[Slack / Telegram]
+    F -.price drops / failures.-> S[Telegram / Slack]
 ```
 
-1. **Ingest.** Prefect runs the flight and hotel collectors (`mock`, `amadeus`, `travelpayouts`, `serpapi`) and pulls daily USD exchange rates. HTTP calls retry with exponential backoff and jitter on `429`, `5xx` and timeouts.
+1. **Ingest.** Every day the pipeline (GitHub Actions in the cloud, Prefect locally) runs the flight and hotel collectors (`serpapi`, `travelpayouts`, `mock`) and pulls daily USD exchange rates. HTTP calls retry with exponential backoff and jitter on `429`, `5xx` and timeouts.
 2. **Store (Bronze).** Every raw API response lands in `raw.api_responses`, range-partitioned by month for a full audit trail.
 3. **Clean (Silver).** dbt deduplicates itineraries (exact and codeshare), normalizes prices to USD and flags anomalies and price spikes.
 4. **Model (Gold).** A star schema with `dim_date`, `dim_route`, `dim_hotel`, `fct_flight_price_observations` and `fct_hotel_price_observations`, plus `ml_features_flight_pricing`, `quarantined_observations` and `ops_ingestion_completeness` (95% route-coverage SLA).
@@ -69,11 +71,9 @@ flowchart LR
 | **Flight deals** | Compare available fares by travel date |
 | **Hotel deals** | Browse hotel prices for the selected destination and stay dates |
 | **Price history** | Review recorded fare observations for a route over time |
-| **Price alerts** | Set a target price and get notified on Telegram (or Slack, where a webhook is set up) when the fare drops below it |
+| **Price alerts** | Set a target price and get a Telegram message when the fare drops to it. Slack appears as an option only when a Slack webhook is configured |
 
-With the full stack running, **Plan your trip** also shows the estimated chance of a fare drop and a likely low-price range. The public demo hides these, because its values are sample numbers.
-
-In the public demo, **Price alerts** keeps your alerts for the browser session and immediately sends a Telegram message that compares your target with the current sample fare. Slack is offered only when a Slack webhook is configured in the app's secrets.
+**Plan your trip** also shows the estimated chance of a fare drop and a likely low-price range from the trained models. Alerts are stored in the warehouse and checked by the daily pipeline, which sends the Telegram message when a fare reaches the target.
 
 ---
 
@@ -96,12 +96,12 @@ cp .env.example .env        # Windows: copy .env.example .env
 Edit `.env` and set a strong `POSTGRES_PASSWORD`. Leave the providers on `mock`, or add keys to collect live prices:
 
 ```dotenv
-SMARTFARE_PROVIDER=mock            # mock | travelpayouts | amadeus
-SMARTFARE_HOTEL_PROVIDER=mock      # mock | serpapi | amadeus
-AMADEUS_CLIENT_ID=
-AMADEUS_CLIENT_SECRET=
-TRAVELPAYOUTS_TOKEN=
+SMARTFARE_PROVIDER=mock            # mock | serpapi | travelpayouts
+SMARTFARE_HOTEL_PROVIDER=mock      # mock | serpapi
 SERPAPI_API_KEY=
+TRAVELPAYOUTS_TOKEN=
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
 ```
 
 **Never commit `.env`.**
@@ -163,8 +163,10 @@ A step-by-step presentation script is in [`INSTRUCTOR_DEMO.md`](INSTRUCTOR_DEMO.
 ```text
 Smart-Budget-Travel-Fare-Optimizer/
 ├─ ingestion/               collectors, FX rates, retries, partitions, alerts
-│  ├─ clients/              mock, amadeus, travelpayouts, hotels (SerpApi)
-│  └─ flows/                Prefect flows: daily_ingest, train_models
+│  ├─ clients/              serpapi_flights, hotels (SerpApi), travelpayouts, mock, amadeus (reference)
+│  ├─ flows/                Prefect flows: daily_ingest, train_models
+│  ├─ run_pipeline.py       one-shot daily pipeline used by GitHub Actions
+│  └─ bootstrap_db.py       prepares the cloud database (migrations, dimensions, snapshots)
 ├─ db/
 │  ├─ migrations/           raw schema, dimensions, FX rates, clicks & alerts
 │  └─ seed/                 routes, hotels and calendar seed data
@@ -173,16 +175,18 @@ Smart-Budget-Travel-Fare-Optimizer/
 │     ├─ staging/           Silver: stg_* models
 │     ├─ intermediate/      Silver: dedup and price-quality checks
 │     └─ marts/             Gold: star schema, ML features, ops metrics
-├─ ml/                      features, training, backtesting, model registry
+├─ ml/                      features, training, backtesting, registry, artifact store
 ├─ api/                     FastAPI app
 │  └─ routers/              predictions, recommendations, analytics, alerts, affiliate
-├─ dashboard/               Streamlit app, theme and sample-data demo mode
+├─ dashboard/               Streamlit app (runs the API in-process on the live site)
 ├─ scripts/                 3-year historical dataset builders
 ├─ data/                    SerpApi snapshots and synthetic datasets
+│  └─ snapshots/            dated snapshots, e.g. 2026-12-06
 ├─ notebooks/               SerpApi live snapshot collection
 ├─ tests/                   ingestion, API and ML tests
-├─ .github/workflows/       CI: Ruff, pytest, dbt parse
+├─ .github/workflows/       CI (Ruff, pytest, dbt parse) and the daily pipeline
 ├─ bot.py                   optional Telegram Q&A bot (Gemini + DuckDB)
+├─ requirements-bot.txt     packages for the Q&A bot
 ├─ docker-compose.yml
 ├─ Dockerfile
 ├─ pyproject.toml
@@ -201,6 +205,8 @@ The project documents (Requirements Gathering, Literature Review, Project Planni
 | --- | --- |
 | `data/cai_international_flights.csv` | Real SerpApi Google Flights snapshot from Cairo |
 | `data/destination_hotels.csv` | Real SerpApi Google Hotels snapshot for the same destinations |
+| `data/snapshots/cai_flights_2026-12-06.csv` | Real Google Flights snapshot taken on 6 Dec 2026 |
+| `data/snapshots/dest_hotels_2026-12-06.csv` | Real Google Hotels snapshot taken on 6 Dec 2026 |
 | `data/historical_flights_3yrs.csv` | 3-year synthetic flight series built from the snapshot baseline |
 | `data/historical_hotels_3yrs.csv` | 3-year synthetic hotel series built from the snapshot baseline |
 | `data/synthetic_*` | Calibrated synthetic data for engineering and backtesting |
@@ -256,23 +262,23 @@ Full interactive docs at <http://localhost:8000/docs>.
 
 | Layer | Tools |
 | --- | --- |
-| Data sources | Amadeus, Travelpayouts, SerpApi (Google Flights / Hotels), open.er-api.com FX |
-| Ingestion | Python, httpx, Prefect 2 |
-| Storage | PostgreSQL (monthly range partitions) |
+| Data sources | SerpApi (Google Flights / Hotels), Travelpayouts, open.er-api.com FX |
+| Ingestion & orchestration | Python, httpx, GitHub Actions (daily pipeline), Prefect 2 (local) |
+| Storage | PostgreSQL with monthly range partitions (Neon in the cloud) |
 | Transformation | dbt-core, dbt-postgres |
 | ML | scikit-learn, pandas, NumPy, joblib |
 | Backend | FastAPI, Uvicorn, Pydantic, asyncpg |
 | Frontend | Streamlit, Plotly |
-| Alerts | Slack webhooks, Telegram Bot API |
+| Alerts | Telegram Bot API, Slack webhooks (optional) |
 | Q&A bot | Gemini + DuckDB (optional `bot.py`) |
 | Testing & CI | pytest, Ruff, dbt tests, GitHub Actions |
-| Deployment | Docker, Docker Compose, Streamlit Community Cloud |
+| Deployment | Streamlit Community Cloud, Neon, GitHub Actions, Docker Compose (local) |
 
 ---
 
 ## Optional: Telegram Q&A bot
 
-`bot.py` answers plain-language questions about the project's flight and hotel CSVs. Gemini turns the question into read-only DuckDB SQL, the bot runs it and replies with the answer. Answers come from the snapshot and synthetic datasets, not live fares.
+`bot.py` answers plain-language questions about the project's flight and hotel CSVs. Gemini turns the question into read-only DuckDB SQL, the bot runs it and replies with the answer. It reads the base snapshot plus every dated file in `data/snapshots/`, and the 3-year history files for trend questions. Snapshot answers say which day the prices were seen and include booking links; answers from the history files say they are synthetic.
 
 Get a Gemini key at <https://aistudio.google.com/apikey> and a bot token from [@BotFather](https://t.me/BotFather) (`/newbot`), then run from the repository root:
 
@@ -287,42 +293,34 @@ On Windows `cmd` use `set NAME=value` instead of `export`. Optionally set `GEMIN
 
 ---
 
-## Deploying the public demo
-
-The dashboard can be hosted on [Streamlit Community Cloud](https://share.streamlit.io/) as a sample-data demo:
-
-1. Choose **Create app**, select this repository and set `dashboard/app.py` as the app file.
-2. Under **Advanced settings → Secrets**, add:
-
-   ```toml
-   SMARTFARE_DEMO = "1"
-   # Optional: send real alert messages from the demo
-   TELEGRAM_BOT_TOKEN = "your-bot-token"
-   TELEGRAM_CHAT_ID = "your-chat-id"
-   SLACK_WEBHOOK_URL = ""   # set to also offer Slack
-   ```
-
-3. Deploy. Packages come from `dashboard/requirements.txt`. Keep these values in Streamlit's secrets, never in the repository.
-
-## Running the public site on the full pipeline
+## How the live site runs
 
 Everything runs on free plans and needs no server of your own.
 
 | Part | Where it runs | What it does |
 | --- | --- | --- |
-| Warehouse | [Neon](https://neon.com) PostgreSQL (free) | Bronze, Silver and Gold schemas, alerts, click events and the trained model files |
-| Pipeline | GitHub Actions, [`daily-pipeline.yml`](.github/workflows/daily-pipeline.yml), daily at 02:00 UTC | Partitions, FX rates, flight and hotel collectors, `dbt run` + `dbt test`, price-drop alert check, model training (`python -m ingestion.run_pipeline`, `python -m ml.train`, `python -m ml.artifact_store upload`) |
+| Warehouse | [Neon](https://neon.com) PostgreSQL | Bronze, Silver and Gold schemas, alerts, click events and the trained model files |
+| Pipeline | GitHub Actions, [`daily-pipeline.yml`](.github/workflows/daily-pipeline.yml), daily at 4 AM Cairo time (02:00 UTC) | Partitions, FX rates, flight and hotel collectors, `dbt run` + `dbt test`, price-drop alert check, model training |
 | Site + API | Streamlit Community Cloud | With `DATABASE_URL` in its secrets, the site runs the FastAPI service in-process and reads the warehouse directly |
 
-Flights come from Travelpayouts when `TRAVELPAYOUTS_TOKEN` is set, otherwise from Google Flights through SerpApi. With SerpApi alone, a day's run makes 2 flight searches and 1 hotel search, to stay inside the free plan's monthly allowance.
+Flights come from Google Flights through SerpApi (or Travelpayouts when `TRAVELPAYOUTS_TOKEN` is set); hotels come from Google Hotels through SerpApi. A normal day makes 2 flight searches and 1 hotel search, to stay inside SerpApi's free monthly allowance. A manual run from the Actions tab can backfill several dates per route (`flight_searches`, `flight_lead_days`, `hotel_searches` inputs) or only rebuild the warehouse (`skip_collection`).
 
 Set-up, once:
 
 1. **Database.** Create a Neon project and copy its connection string.
-2. **GitHub.** In *Settings → Secrets and variables → Actions*, add `DATABASE_URL`, `SERPAPI_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (optional: `TRAVELPAYOUTS_TOKEN`, `SLACK_WEBHOOK_URL`). Run **SmartFare daily pipeline** once from the Actions tab: it creates the tables, loads the dimensions and SerpApi snapshots, collects, builds the warehouse and trains the models.
-3. **Site.** In the Streamlit app's secrets, remove `SMARTFARE_DEMO` and add `DATABASE_URL` (keep the Telegram lines). A separately hosted API also works: set `SMARTFARE_API_URL` instead of `DATABASE_URL`.
+2. **GitHub.** In *Settings → Secrets and variables → Actions*, add `DATABASE_URL`, `SERPAPI_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (optional: `TRAVELPAYOUTS_TOKEN`, `SLACK_WEBHOOK_URL`). Run **SmartFare daily pipeline** once from the Actions tab. Its first step, `python -m ingestion.bootstrap_db`, creates the tables, loads the dimensions and imports every SerpApi snapshot (insert-only, safe to rerun); then it collects, builds the warehouse and trains the models.
+3. **Site.** On [Streamlit Community Cloud](https://share.streamlit.io/), create an app from this repository with `dashboard/app.py` as the app file, and add to its secrets:
 
-To go back to sample data, set `SMARTFARE_DEMO = "1"` again.
+   ```toml
+   DATABASE_URL = "postgresql://user:password@ep-xxxx.neon.tech/neondb?sslmode=require"
+   TELEGRAM_BOT_TOKEN = "your-bot-token"
+   TELEGRAM_CHAT_ID = "your-chat-id"
+   # SLACK_WEBHOOK_URL = ""   # set to also offer Slack alerts
+   ```
+
+   A separately hosted API also works: set `SMARTFARE_API_URL` instead of `DATABASE_URL`. Packages come from `dashboard/requirements.txt`, pinned to match the pipeline so the trained models load on the site.
+
+Keep all of these values in GitHub and Streamlit secrets, never in the repository.
 
 ---
 
@@ -331,7 +329,7 @@ To go back to sample data, set `SMARTFARE_DEMO = "1"` again.
 - API keys, tokens and webhook URLs live only in `.env` or deployment secrets, never in code.
 - `.env`, `.streamlit/secrets.toml`, `.joblib` artifacts and large generated files are ignored by Git.
 - The Q&A bot asks Gemini for a single `SELECT` query and runs it over local CSV copies in an in-memory DuckDB.
-- With `SMARTFARE_DEMO` set, the site keeps alerts only in the browser session; on the full pipeline they are stored in the warehouse's `public.price_alerts` table.
+- Price alerts are stored in the warehouse's `public.price_alerts` table and sent only to the configured Telegram chat (or Slack webhook).
 
 ---
 
@@ -360,7 +358,8 @@ Built for the DEPI (Digital Egypt Pioneers Initiative) graduation project.
 
 ## Credits
 
-- Flight and hotel data: SerpApi (Google Flights, Google Hotels), Amadeus and Travelpayouts APIs.
+- Flight and hotel data: SerpApi (Google Flights, Google Hotels) and Travelpayouts.
+- Cloud warehouse: Neon PostgreSQL. Scheduling: GitHub Actions. Hosting: Streamlit Community Cloud.
 - Exchange rates: open.er-api.com.
 - Booking search links: Aviasales, Google Flights, Skyscanner.
 - AI for the optional Q&A bot: Google Gemini.
