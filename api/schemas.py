@@ -263,6 +263,12 @@ class PriceAlertItem(BaseModel):
     trigger_count: int
 
 
+class PriceAlertCreated(PriceAlertItem):
+    current_price_usd: Decimal | None = None
+    current_price_departure_date: date | None = None
+    notified: list[str] = Field(default_factory=list)
+
+
 class AlertCheckSummary(BaseModel):
     checked: int
     triggered: int

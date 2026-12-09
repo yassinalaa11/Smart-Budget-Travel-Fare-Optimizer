@@ -16,6 +16,8 @@ from sklearn.metrics import mean_absolute_error
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
+from ingestion.db_url import asyncpg_dsn
+
 from ml.backtest import (
     evaluate_and_select_promoted_routes,
     make_classifier,
@@ -80,7 +82,7 @@ async def _fetch_warehouse_flight_features() -> pd.DataFrame:
     database_url = os.getenv("DATABASE_URL", "")
     if not database_url:
         return pd.DataFrame()
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    database_url = asyncpg_dsn(database_url)
     include_demo = os.getenv("SMARTFARE_INCLUDE_DEMO_ML", "false").strip().lower() == "true"
 
     query = """

@@ -5,6 +5,7 @@ import os
 from datetime import date, datetime, timezone
 
 import asyncpg
+from ingestion.db_url import asyncpg_dsn
 
 
 def _add_months(anchor: date, offset: int) -> date:
@@ -17,7 +18,7 @@ async def ensure_monthly_partitions(*, months_ahead: int = 3) -> list[str]:
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         raise RuntimeError("Set DATABASE_URL before running partition maintenance")
-    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    database_url = asyncpg_dsn(database_url)
 
     today = datetime.now(timezone.utc).date()
     created: list[str] = []

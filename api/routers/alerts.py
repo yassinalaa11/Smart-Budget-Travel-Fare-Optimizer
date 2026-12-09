@@ -2,11 +2,16 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from datetime import date
+from decimal import Decimal
+
+import asyncpg
 from fastapi import APIRouter, HTTPException, Query
 
 from api.dependencies import DatabasePool
-from api.schemas import AlertCheckSummary, PriceAlertCreate, PriceAlertItem
+from api.schemas import AlertCheckSummary, PriceAlertCreate, PriceAlertCreated, PriceAlertItem
 from ingestion.alert_checker import check_price_alerts_with_pool
+from ingestion.alerts import send_message
 
 router = APIRouter(tags=["price alerts"])
 
@@ -29,13 +34,68 @@ ENSURE_ALERTS_SQL = """
 """
 
 
+async def _current_fare(
+    conn: asyncpg.Connection, route_id: str, departure_date: date
+) -> tuple[Decimal | None, date | None]:
+    """Latest warehouse fare for the date, or for the nearest departure within a week of it."""
+    try:
+        row = await conn.fetchrow(
+            """select departure_date,
+                      coalesce(min_total_price_usd, min_total_price)::numeric(12, 2) as price_usd
+               from analytics_marts.fct_flight_price_observations
+               where route_id = $1
+                 and departure_date between $2::date - 7 and $2::date + 7
+                 and coalesce(min_total_price_usd, min_total_price) is not null
+               order by abs(departure_date - $2::date), observed_date desc,
+                        coalesce(min_total_price_usd, min_total_price) asc
+               limit 1""",
+            route_id,
+            departure_date,
+        )
+    except (asyncpg.UndefinedTableError, asyncpg.InvalidSchemaNameError):
+        return None, None
+    if not row:
+        return None, None
+    return row["price_usd"], row["departure_date"]
+
+
+async def _city_name(conn: asyncpg.Connection, route_id: str) -> str:
+    try:
+        name = await conn.fetchval("select destination_city from public.dim_routes where route_id = $1", route_id)
+    except (asyncpg.UndefinedTableError, asyncpg.InvalidSchemaNameError):
+        name = None
+    return name or route_id.split("-")[-1]
+
+
+def _nice_date(value: date) -> str:
+    return f"{value.strftime('%a')} {value.day} {value.strftime('%b %Y')}"
+
+
+def _confirmation_text(
+    city: str, departure: date, target: Decimal, fare: Decimal | None, fare_date: date | None
+) -> str:
+    if fare is None:
+        status = "We have no recorded fare for that date yet; we'll check after the next daily price update."
+    else:
+        when = "" if fare_date == departure else f" (nearest date we track: {_nice_date(fare_date)})"
+        status = (
+            f"Good news: the latest fare is already ${fare:,.0f}{when}, at or below your target."
+            if fare <= target
+            else f"The latest fare is ${fare:,.0f}{when}, above your target. We check prices every day."
+        )
+    return (
+        f"\u2708\ufe0f SmartFare price alert\nCairo to {city}, {_nice_date(departure)}\n"
+        f"Target: ${target:,.0f} or less\n{status}"
+    )
+
+
 @router.post(
     "/alerts",
-    response_model=PriceAlertItem,
+    response_model=PriceAlertCreated,
     status_code=201,
     summary="Create a price-drop alert for a route and departure date",
 )
-async def create_price_alert(payload: PriceAlertCreate, db: DatabasePool) -> PriceAlertItem:
+async def create_price_alert(payload: PriceAlertCreate, db: DatabasePool) -> PriceAlertCreated:
     normalized = payload.route_id.upper()
     parts = normalized.split("-")
     if len(parts) != 2 or len(parts[0]) != 3 or len(parts[1]) != 3:
@@ -57,7 +117,30 @@ async def create_price_alert(payload: PriceAlertCreate, db: DatabasePool) -> Pri
             payload.channel,
             payload.contact,
         )
-    return PriceAlertItem.model_validate(dict(row))
+        fare, fare_date = await _current_fare(conn, normalized, payload.departure_date)
+        city = await _city_name(conn, normalized)
+        if fare is not None:
+            await conn.execute(
+                """update public.price_alerts set last_observed_price_usd = $2, last_checked_at = now()
+                   where alert_id = $1""",
+                row["alert_id"],
+                fare,
+            )
+
+    # Confirm on Telegram/Slack right away, as the hosted preview does; daily checks send the drop alerts.
+    sent = await send_message(
+        _confirmation_text(city, payload.departure_date, payload.target_price_usd, fare, fare_date),
+        payload.channel,
+    )
+    created = dict(row)
+    if fare is not None:
+        created["last_observed_price_usd"] = fare
+    return PriceAlertCreated.model_validate({
+        **created,
+        "current_price_usd": fare,
+        "current_price_departure_date": fare_date,
+        "notified": [name for name, ok in sent.items() if ok],
+    })
 
 
 @router.get(
