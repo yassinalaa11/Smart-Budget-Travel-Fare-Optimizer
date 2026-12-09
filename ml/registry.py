@@ -19,7 +19,7 @@ class ModelRegistry:
         self.artifacts_dir = artifacts_dir or Path(
             os.getenv(
                 "SMARTFARE_ARTIFACTS_DIR",
-                "/app/artifacts" if Path("/app/artifacts").exists() else Path(__file__).resolve().parent.parent / "artifacts",
+                "/app/artifacts" if os.path.isdir("/app/artifacts") else Path(__file__).resolve().parent.parent / "artifacts",
             )
         )
         self.scorecard: dict[str, Any] = {}
