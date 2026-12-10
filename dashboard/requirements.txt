@@ -13,3 +13,4 @@ pydantic>=2.6,<3
 scikit-learn==1.9.1
 joblib==1.6.0
 numpy>=2,<3
+databricks-sql-connector>=4,<5

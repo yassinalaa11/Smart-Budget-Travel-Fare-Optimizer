@@ -13,10 +13,12 @@ import plotly.graph_objects as go
 import streamlit as st
 
 try:
-    from dashboard.demo_data import EGP_PER_USD, demo_get
+    from dashboard.databricks_source import DEFAULT_SCHEMA, DatabricksSource, make_runner
+    from dashboard.demo_data import EGP_PER_USD, ROUTES, demo_get
     from dashboard.scene import CITY_SCENE, apply_theme, set_scene
 except ImportError:
-    from demo_data import EGP_PER_USD, demo_get
+    from databricks_source import DEFAULT_SCHEMA, DatabricksSource, make_runner
+    from demo_data import EGP_PER_USD, ROUTES, demo_get
     from scene import CITY_SCENE, apply_theme, set_scene
 
 def _demo_mode_enabled() -> bool:
@@ -115,6 +117,36 @@ def send_preview_alert(text: str, channel: str) -> list[str]:
             pass
     return sent
 
+
+def _databricks_source() -> DatabricksSource | None:
+    """Return the Databricks reader when SMARTFARE_DATA_SOURCE=databricks and its settings are present."""
+    if _setting("SMARTFARE_DATA_SOURCE").lower() != "databricks":
+        return None
+    host, http_path, token = (_setting(n) for n in ("DATABRICKS_SERVER_HOSTNAME", "DATABRICKS_HTTP_PATH", "DATABRICKS_TOKEN"))
+    if not (host and http_path and token):
+        return None
+    runner = make_runner(host.removeprefix("https://").rstrip("/"), http_path, token)
+    return DatabricksSource(runner, _setting("SMARTFARE_DATABRICKS_SCHEMA") or DEFAULT_SCHEMA)
+
+
+# Databricks mode serves real tracked data for the read-only views and runs the rest like preview mode.
+DATABRICKS = _databricks_source()
+DEMO_MODE = DEMO_MODE or DATABRICKS is not None
+IN_PROCESS_API = IN_PROCESS_API and DATABRICKS is None
+
+
+def preview_get(path: str):
+    """Answer a path from Databricks when it serves that view, otherwise from the sample data."""
+    if DATABRICKS is not None:
+        result = DATABRICKS.get(path)
+        if result is not None:
+            if path.split("?")[0] == "/api/v1/routes":
+                # Other views still come from sample data, which only knows its own routes.
+                result = [r for r in result if r["route_id"] in ROUTES]
+            return result
+    return demo_get(path)
+
+
 CITY_NAMES = {
     "LHR": "London", "KWI": "Kuwait City", "CDG": "Paris", "FRA": "Frankfurt", "FCO": "Rome", "IST": "Istanbul", "ATH": "Athens",
     "DXB": "Dubai", "DOH": "Doha", "AUH": "Abu Dhabi", "JED": "Jeddah", "RUH": "Riyadh", "AMM": "Amman",
@@ -133,7 +165,7 @@ apply_theme()
 def get_json(path: str) -> list[dict] | dict:
     """Fetch a JSON answer from the API (cached for a minute), or sample data in demo mode."""
     if DEMO_MODE:
-        return demo_get(path)
+        return preview_get(path)
     response = _http("GET", path)
     response.raise_for_status()
     return response.json()
@@ -149,7 +181,7 @@ def get_json_live(path: str) -> list[dict] | dict:
     if DEMO_MODE:
         if path.startswith("/api/v1/alerts"):
             return list(_preview_alerts())
-        return demo_get(path)
+        return preview_get(path)
     response = _http("GET", path)
     response.raise_for_status()
     return response.json()
