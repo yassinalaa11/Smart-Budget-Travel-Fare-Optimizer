@@ -313,6 +313,41 @@ def load_error(exc: Exception) -> None:
     st.caption(f"Details: {exc}")
 
 
+def fare_history_figure(frame: pd.DataFrame, currency: str) -> go.Figure:
+    """Fare history chart that stays readable with only one or two checks."""
+    frame = frame.sort_values("observed_date").copy()
+    for col in ("median_total_price", "min_total_price"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    days_tracked = frame["observed_date"].dt.normalize().nunique()
+    mode = "lines+markers" if days_tracked > 1 else "markers"
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=frame["observed_date"], y=frame["median_total_price"], mode=mode, name="Typical fare",
+                             line={"color": "#8fd0ff", "width": 2.5, "shape": "linear"},
+                             marker={"color": "#8fd0ff", "size": 9},
+                             fill="tonexty" if days_tracked > 1 else None, fillcolor="rgba(143,208,255,.12)",
+                             hovertemplate="%{x|%a %d %b %Y}<br>Typical %{y:,.0f}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=frame["observed_date"], y=frame["min_total_price"], mode=mode, name="Lowest fare",
+                             line={"color": "#ffc27a", "width": 3, "shape": "linear"},
+                             marker={"color": "#ffc27a", "size": 9},
+                             hovertemplate="%{x|%a %d %b %Y}<br>Lowest %{y:,.0f}<extra></extra>"))
+    fig.data = fig.data[::-1]  # lowest first so the soft fill sits between the two lines
+    # Sensible ranges even with one or two checks: whole days on x, at least ±10% around the fares on y.
+    first, last = frame["observed_date"].min().normalize(), frame["observed_date"].max().normalize()
+    span_days = (last - first).days
+    if span_days < 6:
+        pad = pd.Timedelta(hours=12 * (6 - span_days))
+        first, last = first - pad, last + pad
+    fig.update_xaxes(range=[first - pd.Timedelta(hours=12), last + pd.Timedelta(hours=12)],
+                     tickformat="%d %b", dtick=86400000 if (last - first).days <= 14 else None)
+    prices = pd.concat([frame["median_total_price"], frame["min_total_price"]]).dropna()
+    if not prices.empty:
+        low, high = float(prices.min()), float(prices.max())
+        margin = max((high - low) * 0.15, high * 0.10)
+        fig.update_yaxes(range=[max(0.0, low - margin), high + margin])
+    fig.update_yaxes(title=f"Fare ({currency})", tickformat=",.0f")
+    return fig
+
+
 def style_figure(fig: go.Figure, height: int = 380) -> go.Figure:
     fig.update_layout(
         height=height,
@@ -649,21 +684,19 @@ with history_tab:
             else:
                 frame = pd.DataFrame(points)
                 frame["observed_date"] = pd.to_datetime(frame["observed_date"])
-                latest = points[-1]
+                latest = max(points, key=lambda p: p["observed_date"])  # the API lists newest first
                 tiles(
                     tile("Lowest fare lately", money(currency, latest["min_total_price"])),
                     tile("Typical fare lately", money(currency, latest["median_total_price"])),
                     tile("Days tracked", str(frame["observed_date"].nunique())),
                 )
-                fig = go.Figure()
-                fig.add_trace(go.Scatter(x=frame["observed_date"], y=frame["median_total_price"], mode="lines", name="Typical fare",
-                                         line={"color": "#8fd0ff", "width": 2.5, "shape": "spline"},
-                                         fill="tonexty", fillcolor="rgba(143,208,255,.12)"))
-                fig.add_trace(go.Scatter(x=frame["observed_date"], y=frame["min_total_price"], mode="lines", name="Lowest fare",
-                                         line={"color": "#ffc27a", "width": 3, "shape": "spline"}))
-                fig.data = fig.data[::-1]  # lowest first so the soft fill sits between the two lines
-                fig.update_yaxes(title=f"Fare ({currency})")
+                frame = frame.sort_values("observed_date")
+                days_tracked = frame["observed_date"].dt.normalize().nunique()
+                fig = fare_history_figure(frame, currency)
                 heading("How the fare has moved", "Each point is one day we checked.")
+                if days_tracked < 2:
+                    st.info("We've only checked this trip once so far, so there's no trend yet. "
+                            "A new point is added each time the daily price check covers these dates.")
                 with st.container(border=True):
                     st.plotly_chart(style_figure(fig, 380), width="stretch", theme=None, config={"displayModeBar": False})
     except (httpx.HTTPError, KeyError, ValueError) as exc:
